@@ -2,9 +2,9 @@
 
 Java 17 + Spring Boot 3.5.16，**模块化单体**。给一个家用 NAS 装微服务是过度设计，Nacos / Redis / MQ / Seata 一律不引入。
 
-S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/system/health`、Flyway `V1__baseline.sql`。V1 只执行 `SELECT 1`，不建业务表。S04 在 `V2__course_media.sql` 写入课程、词条、媒体和认一认题目，并提供 `GET /api/v1/lessons/{lessonId}?version=`。S06 增加身份：`auth`、`child` 和 Flyway `V3__family_child_device.sql`。S07 的 V4 新增事件、每日进度、跟读星、贴纸与 Pull 日志。集成测试用 Docker 里的 `postgres:16`。家庭 NAS 尚未验收。
+S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/system/health`、Flyway `V1__baseline.sql`。V1 只执行 `SELECT 1`，不建业务表。S04 在 `V2__course_media.sql` 写入课程、词条、媒体和认一认题目，并提供 `GET /api/v1/lessons/{lessonId}?version=`。S06 增加身份：`auth`、`child` 和 Flyway `V3__family_child_device.sql`。S07 的 V4 新增事件、每日进度、跟读星、贴纸与 Pull 日志。S08 的 V5 增加当天动物课任务。集成测试用 Docker 里的 `postgres:16`。家庭 NAS 尚未验收。
 
-下面的模块划分里，还没有控制器的目录仍是后续阶段的目标。健康检查、动物课查询、身份和同步接口已经实现。
+下面的模块划分里，还没有控制器的目录仍是后续阶段的目标。健康检查、动物课查询、身份、同步和今日任务接口已经实现。
 
 ## 技术基线
 
@@ -17,7 +17,7 @@ S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/sy
 | ArtifactId | `guoyu-english-server` |
 | ORM | MyBatis-Plus 3.5.18。不引入 Spring Data JPA |
 | 数据库 | PostgreSQL 16+。集成测试镜像 `postgres:16` |
-| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`。当前有 `V1__baseline.sql`、`V2__course_media.sql` 和 `V3__family_child_device.sql` |
+| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`。当前有 `V1__baseline.sql`、`V2__course_media.sql`、`V3__family_child_device.sql` 和 `V5__daily_assignment.sql` |
 
 ## 模块划分
 
@@ -55,6 +55,7 @@ com.guoyu.english
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/system/health` | 无需令牌。`data` 只有 `status` 与 `version`。不返回口令、地址、令牌或 `MEDIA_ROOT` |
+| GET | `/api/v1/home/today?childId=` | 有效设备令牌且绑定该儿童。按上海学习日领取当天的三步任务，重复领取返回原任务快照 |
 | GET | `/api/v1/lessons/{lessonId}?version=` | 已发布课程。`animals-001` 的 `version=1` 返回主题、五个词、五个句子和听、说、认、读四步。未知课或未知版本为 400 `INVALID_ARGUMENT`。本接口仍不校验设备令牌 |
 | POST | `/api/v1/parent/bootstrap` | 正文是引导码和新 PIN，请求头带 `Idempotency-Key`。成功后创建唯一家庭并返回 15 分钟 `parentToken` |
 | POST | `/api/v1/parent/children` | 家长会话。昵称、`ageBand`（`AGE_5` / `AGE_6` / `AGE_7`）、每日分钟数、IANA 时区。相同幂等键和相同载荷返回原儿童 |
@@ -94,13 +95,29 @@ H5 能否显示这些 SVG 留到 S10。若到时不能显示，再把同一图�
 
 家长 PIN 为 4–6 位数字，使用 Argon2id，随机盐，参数是 memory 64 MiB（`m=65536`）、iterations 3、parallelism 1。连续失败 5 次后按家庭和设备写入 `pin_attempt.locked_until`：30 秒、1 分钟、5 分钟、15 分钟。未满 5 次不锁定。锁定期间不再校验 PIN。配对码和令牌只存 SHA-256，PIN 和引导请求指纹走 Argon2id。日志不记录 PIN、引导码、配对码和令牌。
 
+### 今日任务
+
+`GET /api/v1/home/today?childId=<儿童 ID>` 使用设备 Bearer 令牌。未绑定或未知儿童返回
+`INVALID_ARGUMENT`，令牌缺失、无效或已撤销返回 `DEVICE_REVOKED`。成功响应带
+`Cache-Control: no-store`，学习日按服务端时钟和 `Asia/Shanghai` 计算。
+
+`data` 返回 `taskId`、`lessonId`、`lessonVersion`、`learningDay`、
+`requiredStepIds`、`stepProgress`、`confirmedStars`、`stickerGranted`、
+`snapshotHash` 和 `snapshot`。快照冻结动物课版本 1 的内容、题目顺序、时区和规则版本。
+三个必做步骤是 `step-listen`、`step-speak`、`step-recognize`。
+`stepProgress` 以步骤 ID 为键，S08 返回 0，`confirmedStars` 返回 0，
+`stickerGranted` 返回 false，联调阶段接入同步投影。
+
+同一儿童同一学习日只有一条 `daily_assignment`。首次领取写入快照，随后读取原行。
+`snapshotHash` 是数据库中 JSONB 转为文本后以 UTF-8 计算的 SHA-256，客户端可用它识别快照版本。
+主干按 V4 同步账本、V5 今日任务的顺序执行 Flyway 迁移。
+
 下面其余路径仍是目标目录，还没有控制器。
 
 ### 业务接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/home/today` | 首页今日课程、进度、奖励概览 |
 | GET | `/books/{id}/pages` | 页码、分词、音频映射 |
 | POST | `/books/{bookId}/progress` | 提交阅读进度 |
 | GET | `/phonics/today` | 今日拼读任务 |

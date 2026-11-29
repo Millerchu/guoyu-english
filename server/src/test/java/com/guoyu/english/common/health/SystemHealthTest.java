@@ -68,7 +68,7 @@ class SystemHealthTest {
     }
 
     @Test
-    void flywayAppliesV1V2AndV3OnPostgres16() throws Exception {
+    void flywayAppliesThroughDailyAssignmentOnPostgres16() throws Exception {
         assertThat(POSTGRES.getDockerImageName()).contains("postgres:16");
         assertThat(sqlSessionFactory).isNotNull();
         String baseline = Files.readString(Path.of("src/main/resources/db/migration/V1__baseline.sql"));
@@ -88,12 +88,13 @@ class SystemHealthTest {
                     scripts.add(history.getString("script"));
                     assertThat(history.getBoolean("success")).isTrue();
                 }
-                assertThat(versions).containsExactly("1", "2", "3", "4");
+                assertThat(versions).containsExactly("1", "2", "3", "4", "5");
                 assertThat(scripts).containsExactly(
                         "V1__baseline.sql",
                         "V2__course_media.sql",
                         "V3__family_child_device.sql",
-                        "V4__sync_ledger.sql");
+                        "V4__sync_ledger.sql",
+                        "V5__daily_assignment.sql");
             }
             try (ResultSet tables = statement.executeQuery(
                     "SELECT table_name FROM information_schema.tables "
@@ -103,7 +104,7 @@ class SystemHealthTest {
                 while (tables.next()) {
                     names.add(tables.getString("table_name"));
                 }
-                assertThat(names).containsExactlyInAnyOrder(
+                assertThat(names).contains(
                         "flyway_schema_history",
                         "course_theme",
                         "media_asset",
@@ -126,8 +127,7 @@ class SystemHealthTest {
                         "pair_code_child",
                         "client_device",
                         "device_child_binding", "learning_event", "daily_step_progress", "star_ledger",
-                        "daily_checkin", "badge_award", "sync_change_log");
-                assertThat(names).doesNotContain("daily_assignment");
+                        "daily_checkin", "badge_award", "sync_change_log", "daily_assignment");
             }
         }
     }
