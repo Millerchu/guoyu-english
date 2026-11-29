@@ -1,24 +1,59 @@
 /*
- * S02 首页壳用的设计 token。
- * V1.9 第 19 章只给了「明亮、圆润、糖果色」这些词，没有色值。
- * 这里的色值是脚手架选定的，不是共享契约的一部分。
+ * 果语儿童端设计 token。
+ * 延续 S02 首页壳的暖奶油底色、圆润糖果色与 64px 儿童主按钮高度。
  */
 :root,
 page {
   --gy-color-canvas: #fff6ee;
+  --gy-color-surface: #ffffff;
+  --gy-color-surface-soft: #fff0e2;
+  --gy-color-border: #f4dcc8;
   --gy-color-ink: #3d2c29;
   --gy-color-muted: #8a6f66;
+
   --gy-color-primary: #ff7a45;
   --gy-color-primary-deep: #e86a34;
   --gy-color-primary-soft: #ffb067;
   --gy-color-on-primary: #ffffff;
+
+  --gy-color-audio: #3ea0ff;
+  --gy-color-audio-deep: #2580db;
+  --gy-color-audio-soft: #7cc4ff;
+  --gy-color-audio-tint: #ebf6ff;
+
+  --gy-color-success: #34c27d;
+  --gy-color-success-deep: #229e62;
+  --gy-color-success-soft: #74dfa9;
+  --gy-color-success-tint: #eafaf1;
+
+  --gy-color-record: #ff626d;
+  --gy-color-record-deep: #dc4652;
+  --gy-color-record-soft: #ff949c;
+  --gy-color-record-tint: #fff0f1;
+
+  --gy-color-warm: #ffb74d;
+  --gy-color-warm-deep: #e09124;
+  --gy-color-warm-tint: #fff6e0;
+
   --gy-font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --gy-font-title: 32px;
+  --gy-font-subtitle: 24px;
   --gy-font-body: 20px;
+  --gy-font-caption: 16px;
   --gy-font-button: 22px;
+
   --gy-space-page: 24px;
   --gy-space-block: 20px;
+  --gy-space-card: 20px;
+
+  --gy-radius-card: 28px;
+  --gy-radius-pill: 999px;
   --gy-radius-button: 32px;
+
   --gy-button-height: 64px;
   --gy-shadow-button: 0 8px 0 var(--gy-color-primary-deep);
+  --gy-shadow-audio: 0 8px 0 var(--gy-color-audio-deep);
+  --gy-shadow-success: 0 8px 0 var(--gy-color-success-deep);
+  --gy-shadow-record: 0 8px 0 var(--gy-color-record-deep);
+  --gy-shadow-card: 0 10px 26px rgba(138, 111, 102, 0.12);
 }

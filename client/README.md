@@ -3,7 +3,7 @@
 uni-app（Vue 3 + TypeScript + Pinia）单套代码，同时输出 **Android APK** 与 **H5**。
 儿童端与家长端页面都在这一套工程里，不拆两个仓库。
 
-当前已接上 S09 的本地仓储。H5 用 IndexedDB，Android 用同一套接口上的 SQLite 适配。学习动作和 outbox、预估星星在同一个事务里写入；失败时不会显示已保存。`eventId` 由调用方创建，重试不更换。新学习动作必须带儿童 ID、UUID eventId 和动作发生时的 UTC 时间。缺少归属或时间的旧事件留在本地，由发送队列跳过。Push 体带 `schemaVersion=2` 和原来的 `eventId`，走 `/api/v1/sync/push`。学习页还没有。Android 适配没有真机或模拟器结果。
+当前已接上 S09 的本地仓储与 S10 的动物课学习流（听一听、跟我说、认一认、完成页）。H5 用 IndexedDB + Cache Storage，Android 用同一套接口上的 SQLite 与录音适配。学习动作和 outbox、预估星星在同一个事务里写入；失败时不会显示已保存。`eventId` 由调用方创建，重试不更换。新学习动作必须带儿童 ID、UUID eventId 和动作发生时的 UTC 时间。缺少归属或时间的旧事件留在本地，由发送队列跳过。Push 体带 `schemaVersion=2` 和原来的 `eventId`，走 `/api/v1/sync/push`。生产首页不写死儿童身份或构造权威任务；配对、今日任务正式接线、端云同步与奖励回显留待 S11，麦克风跳过留待 S13。Android 适配没有真机或模拟器结果。
 
 ## 技术基线
 
@@ -11,8 +11,8 @@ uni-app（Vue 3 + TypeScript + Pinia）单套代码，同时输出 **Android APK
 | --- | --- | --- |
 | 框架 | uni-app（Vue 3 语法） | 官方 `dcloudio/uni-preset-vue#vite-ts`。npm 包 `3.0.0-5020620260917001`，构建日志为 Compiler version 5.26（vue3） |
 | 语言 | TypeScript | 不允许在业务代码里写 `any` 兜底 |
-| 状态 | Pinia `2.1.7` | 已在 `src/main.ts` 接入。学习进度、同步状态、儿童档案的 store 还没有 |
-| UI | 主题化自定义儿童组件 | 不直接套 Vant 默认皮肤。本阶段只有首页按钮和 `src/styles/tokens.css` |
+| 状态 | Pinia `2.1.7` | 已在 `src/main.ts` 接入，学习进度 store 在 `src/stores/learning.ts`。同步状态、儿童档案 store 留待 S11 |
+| UI | 主题化自定义儿童组件 | 不直接套 Vant 默认皮肤。已落地 `src/styles/tokens.css` 与 `src/components/` |
 | Node | `^18.0.0 \|\| >=20.0.0` | 与脚手架锁定的 Vite `5.2.8` 的 `engines` 相同 |
 | 包管理 | npm | 锁文件是 `package-lock.json` |
 | Android 最低版本 | Android 8.0（API 26） | `src/manifest.json` 已写 `minSdkVersion` 26。还没有 APK |
@@ -25,25 +25,32 @@ uni-app（Vue 3 + TypeScript + Pinia）单套代码，同时输出 **Android APK
 ```
 client/
 ├── src/
-│   ├── pages/index/index.vue  # 首页壳，本阶段唯一页面
-│   ├── repositories/          # 仓储接口、IndexedDB、SQLite
-│   ├── sync/                  # outbox 拆批、退避、逐条 ACK
-│   ├── api/                   # /api/v1/sync 的类型和 HTTP 传输
-│   ├── styles/tokens.css      # 字号、间距、圆角、主按钮高度
-│   ├── pages.json             # 只注册首页，没有 tabBar
-│   ├── manifest.json          # 应用名「果语」，Android 应用 ID
+│   ├── pages/
+│   │   ├── index/index.vue       # 首页入口（读取已准备任务，不写死儿童身份）
+│   │   └── learn/                # 听一听、跟我说、认一认、完成页
+│   ├── components/               # 进度头、糖果主按钮、保存状态提示
+│   ├── learning/                 # animals-001 契约数据、已准备任务存储、学习流控制器
+│   ├── stores/                   # Pinia 学习进度 store
+│   ├── media/                    # 离线素材缓存、音频播放、30 秒录音与权限适配
+│   ├── testing/                  # S10 测试入口专用初始化工具
+│   ├── repositories/             # 仓储接口、IndexedDB、SQLite
+│   ├── sync/                     # outbox 拆批、退避、逐条 ACK
+│   ├── api/                      # /api/v1/sync 的类型和 HTTP 传输
+│   ├── styles/tokens.css         # 色板、字号、间距、圆角、主按钮高度
+│   ├── pages.json                # 注册首页与四张 S10 学习页，没有 tabBar
+│   ├── manifest.json             # 应用名「果语」，Android 应用 ID
 │   ├── App.vue
-│   └── main.ts                # Pinia
+│   └── main.ts                   # Pinia
 ├── package.json
 ├── package-lock.json
 └── tsconfig.json
 ```
 
-这些目录还没有，留给后续阶段：`src/pages/learn/`、`src/components/`、`src/stores/`、`src/media/`。存储实现放在 `src/repositories/`，没有再拆 `h5/` 和 `android/` 子目录。
+读一句与小游戏页面留待 S12，家长页留待 S16。存储实现放在 `src/repositories/`，没有再拆 `h5/` 和 `android/` 子目录。
 
 ## 页面路由
 
-共享契约已经点名 `pages/index/index`、`pages/learn/listen`、`pages/learn/speak`、`pages/learn/recognize`、`pages/learn/complete`。读一句 `pages/learn/read` 到 S12 再做。本阶段只注册首页。
+共享契约已经点名 `pages/index/index`、`pages/learn/listen`、`pages/learn/speak`、`pages/learn/recognize`、`pages/learn/complete`，当前 `src/pages.json` 已全部注册。读一句 `pages/learn/read` 到 S12 再做。
 
 tabBar、游戏入口仍有评审分歧，共享契约没有登记 tabBar。本阶段不放 tabBar，也不把下表其余行当成已经实现的页面。
 
@@ -118,6 +125,7 @@ npm install
 npm run type-check
 npm run check:repository
 npm run check:storage
+npm run check:s10
 npm run dev:h5
 npm run build:h5
 ```

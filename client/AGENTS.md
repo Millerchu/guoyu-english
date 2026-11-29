@@ -7,10 +7,10 @@
 - 工程按官方 `dcloudio/uni-preset-vue#vite-ts` 初始化。`pages.json`、`manifest.json` 和页面都在 `src/`，这是该 CLI 的实际位置。
 - 包管理器是 npm，锁文件是 `package-lock.json`。`engines.node` 写成脚手架锁定的 Vite 5.2.8 所要求的 `^18.0.0 || >=20.0.0`。
 - Pinia 按 [uni-app Vue3 Pinia 说明](https://uniapp.dcloud.net.cn/tutorial/vue3-pinia.html) 接入，版本固定为文档中的内置版本 `2.1.7`，并在 `createApp` 里返回 `Pinia`。npm 上更新的 Pinia 要求 Vue 3.5，和本脚手架的 Vue 3.4 不一致。
-- 已有首页壳 `src/pages/index/index` 和 `src/styles/tokens.css`。`src/pages.json` 只注册这一页，没有 tabBar。
+- 已有首页 `src/pages/index/index`、S10 动物课学习页（`src/pages/learn/listen`、`speak`、`recognize`、`complete`）、儿童复用组件（`src/components/`）、媒体播放与录音适配（`src/media/`）、学习流程与状态（`src/learning/`、`src/stores/learning.ts`）以及 `src/styles/tokens.css`。`src/pages.json` 只注册这五页，没有 tabBar。
 - `src/repositories/` 已实现共享契约里的五个方法。H5 使用 IndexedDB，Android 使用同一接口的 SQLite。失败反馈的 `saved` 固定为 `false`。不要用空列表或空课程表示已经保存。读失败必须拒绝，不能返回空队列。
-- Android 应用 ID 已写为 `com.guoyu.english`，`minSdkVersion` 为 26。SQLite 适配没有 APK，也没有真机结果。`ANDROID_SQLITE_DEVICE_VERIFIED` 保持 `false`。
-- 学习页、儿童组件和录音适配还没有。存储、outbox 和同步 HTTP 已在 `src/repositories/`、`src/sync/`、`src/api/`。
+- Android 应用 ID 已写为 `com.guoyu.english`，`minSdkVersion` 为 26。SQLite 与原生录音适配没有 APK，也没有真机结果。`ANDROID_SQLITE_DEVICE_VERIFIED` 与 `ANDROID_AUDIO_DEVICE_VERIFIED` 保持 `false`。
+- 配对、今日任务接口正式接线、端云同步与服务端奖励回显留待 S11，麦克风不可用时的跳过规则留待 S13。存储、outbox 和同步 HTTP 已在 `src/repositories/`、`src/sync/`、`src/api/`。
 
 | 目标路径 | 职责 |
 | --- | --- |

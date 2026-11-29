@@ -1,0 +1,279 @@
+import { feedbackForSaveFailure, type SaveFailureFeedback } from "../repositories/save-feedback";
+import type {
+  LearningAction,
+  LearningRepository,
+  LearningStepId,
+  LessonSnapshot,
+  OutboxEntry,
+} from "../repositories/types";
+import {
+  ANIMALS_LESSON_V1,
+  COMPLETE_ROUTE,
+  STEP_ROUTES,
+  findAnimalsLessonContent,
+  type AnimalsLessonContent,
+} from "./animals-lesson";
+import { readPreparedTodayTask, type KeyValueStorage, type PreparedTodayTask } from "./prepared-task";
+import { createUuidV4, shanghaiLearningDay } from "./uuid";
+
+const OUTBOX_RESTORE_LIMIT = 500;
+
+export interface StepProgressSummary {
+  readonly stepId: LearningStepId;
+  readonly completedTargetIds: readonly string[];
+  readonly totalItems: number;
+  readonly completed: boolean;
+}
+
+export interface LessonProgressState {
+  readonly task: PreparedTodayTask;
+  readonly lesson: AnimalsLessonContent;
+  readonly lessonSnapshot: LessonSnapshot;
+  readonly listenCompletedIds: readonly string[];
+  readonly speakCompletedIds: readonly string[];
+  readonly recognizeCompletedIds: readonly string[];
+  readonly steps: Readonly<Record<"step-listen" | "step-speak" | "step-recognize", StepProgressSummary>>;
+  readonly allRequiredCompleted: boolean;
+  readonly pendingOutboxCount: number;
+}
+
+export interface PendingActionDraft {
+  readonly action: LearningAction;
+}
+
+export type SaveActionOutcome =
+  | { readonly saved: true; readonly progress: LessonProgressState }
+  | (SaveFailureFeedback & { readonly retryAction: LearningAction });
+
+export interface LearningFlowControllerOptions {
+  readonly repository: LearningRepository;
+  readonly taskStorage?: KeyValueStorage | null;
+  readonly now?: () => Date;
+  readonly createEventId?: () => string;
+}
+
+export function deriveLessonProgress(
+  task: PreparedTodayTask,
+  lesson: AnimalsLessonContent,
+  lessonSnapshot: LessonSnapshot,
+  outboxEntries: readonly OutboxEntry[],
+): LessonProgressState {
+  const validLexemes = new Set(lesson.lexemes.map((item) => item.lexemeId));
+  const validSentences = new Set(lesson.sentences.map((item) => item.sentenceId));
+  const validQuestions = new Set(lesson.questions.map((item) => item.questionId));
+
+  const listenSet = new Set<string>();
+  const speakSet = new Set<string>();
+  const recognizeSet = new Set<string>();
+  let listenWholeDone = false;
+  let recognizeWholeDone = false;
+  let pendingForTask = 0;
+
+  for (const entry of outboxEntries) {
+    if (entry.childId !== task.childId) {
+      continue;
+    }
+    if (shanghaiLearningDay(entry.occurredAt) !== task.learningDay) {
+      continue;
+    }
+    pendingForTask += 1;
+    if (entry.stepId === "step-listen") {
+      if (!entry.targetId) {
+        listenWholeDone = true;
+      } else if (validLexemes.has(entry.targetId)) {
+        listenSet.add(entry.targetId);
+      }
+    } else if (entry.stepId === "step-speak") {
+      if (entry.targetId && validSentences.has(entry.targetId)) {
+        speakSet.add(entry.targetId);
+      }
+    } else if (entry.stepId === "step-recognize") {
+      if (!entry.targetId) {
+        recognizeWholeDone = true;
+      } else if (validQuestions.has(entry.targetId)) {
+        recognizeSet.add(entry.targetId);
+      }
+    }
+  }
+
+  const listenCompletedIds = listenWholeDone
+    ? lesson.lexemes.map((item) => item.lexemeId)
+    : lesson.lexemes.map((item) => item.lexemeId).filter((id) => listenSet.has(id));
+  const speakCompletedIds = lesson.sentences
+    .map((item) => item.sentenceId)
+    .filter((id) => speakSet.has(id));
+  const recognizeCompletedIds = recognizeWholeDone
+    ? lesson.questions.map((item) => item.questionId)
+    : lesson.questions.map((item) => item.questionId).filter((id) => recognizeSet.has(id));
+
+  const listenSummary: StepProgressSummary = {
+    stepId: "step-listen",
+    completedTargetIds: listenCompletedIds,
+    totalItems: lesson.lexemes.length,
+    completed: listenCompletedIds.length >= lesson.lexemes.length,
+  };
+  const speakSummary: StepProgressSummary = {
+    stepId: "step-speak",
+    completedTargetIds: speakCompletedIds,
+    totalItems: lesson.sentences.length,
+    completed: speakCompletedIds.length >= lesson.sentences.length,
+  };
+  const recognizeSummary: StepProgressSummary = {
+    stepId: "step-recognize",
+    completedTargetIds: recognizeCompletedIds,
+    totalItems: lesson.questions.length,
+    completed: recognizeCompletedIds.length >= lesson.questions.length,
+  };
+
+  const steps: LessonProgressState["steps"] = {
+    "step-listen": listenSummary,
+    "step-speak": speakSummary,
+    "step-recognize": recognizeSummary,
+  };
+
+  const allRequiredCompleted = task.requiredStepIds.every((stepId) => {
+    if (stepId === "step-listen" || stepId === "step-speak" || stepId === "step-recognize") {
+      return steps[stepId].completed;
+    }
+    return false;
+  });
+
+  return {
+    task,
+    lesson,
+    lessonSnapshot,
+    listenCompletedIds,
+    speakCompletedIds,
+    recognizeCompletedIds,
+    steps,
+    allRequiredCompleted,
+    pendingOutboxCount: pendingForTask,
+  };
+}
+
+export function nextRouteForProgress(progress: LessonProgressState): string {
+  for (const stepId of progress.task.requiredStepIds) {
+    if (stepId === "step-listen" || stepId === "step-speak" || stepId === "step-recognize") {
+      if (!progress.steps[stepId].completed) {
+        return STEP_ROUTES[stepId];
+      }
+    }
+  }
+  return COMPLETE_ROUTE;
+}
+
+export function nextRouteAfterStep(
+  progress: LessonProgressState,
+  currentStepId: "step-listen" | "step-speak" | "step-recognize",
+): string {
+  const order = progress.task.requiredStepIds;
+  const currentIndex = order.indexOf(currentStepId);
+  if (currentIndex >= 0 && currentIndex + 1 < order.length) {
+    const nextStepId = order[currentIndex + 1]!;
+    return STEP_ROUTES[nextStepId];
+  }
+  return COMPLETE_ROUTE;
+}
+
+export function createLearningFlowController(options: LearningFlowControllerOptions) {
+  const { repository, taskStorage } = options;
+  const now = options.now ?? (() => new Date());
+  const createEventId = options.createEventId ?? createUuidV4;
+  const retryDrafts = new Map<string, LearningAction>();
+
+  function draftKey(childId: number, stepId: LearningStepId, targetId: string): string {
+    return `${childId}:${stepId}:${targetId}`;
+  }
+
+  async function loadProgress(): Promise<LessonProgressState | null> {
+    const task = readPreparedTodayTask(taskStorage);
+    if (!task) {
+      return null;
+    }
+    const content = findAnimalsLessonContent(task.lessonId, task.lessonVersion);
+    if (!content) {
+      throw new Error(`暂不支持课程 ${task.lessonId} v${task.lessonVersion}`);
+    }
+    const [lessonSnapshot, outbox] = await Promise.all([
+      repository.getLesson(task.lessonId, task.lessonVersion),
+      repository.listOutbox(OUTBOX_RESTORE_LIMIT),
+    ]);
+    return deriveLessonProgress(task, content, lessonSnapshot, outbox);
+  }
+
+  async function recordItemCompleted(
+    stepId: "step-listen" | "step-speak" | "step-recognize",
+    targetId: string,
+  ): Promise<SaveActionOutcome> {
+    const current = await loadProgress();
+    if (!current) {
+      return {
+        saved: false,
+        message: "还没有准备好今日任务，没有保存",
+        retryAction: {
+          childId: 0,
+          occurredAt: now().toISOString(),
+          eventId: createEventId(),
+          stepId,
+          targetId,
+        },
+      };
+    }
+
+    const alreadyDone = current.steps[stepId].completedTargetIds.includes(targetId);
+    if (alreadyDone) {
+      return { saved: true, progress: current };
+    }
+
+    const key = draftKey(current.task.childId, stepId, targetId);
+    const action: LearningAction = retryDrafts.get(key) ?? {
+      childId: current.task.childId,
+      occurredAt: now().toISOString(),
+      eventId: createEventId(),
+      stepId,
+      targetId,
+    };
+    retryDrafts.set(key, action);
+
+    try {
+      await repository.saveLearningAction(action);
+      retryDrafts.delete(key);
+      const updated = await loadProgress();
+      if (!updated) {
+        return {
+          saved: false,
+          message: "还没有保存",
+          retryAction: action,
+        };
+      }
+      return { saved: true, progress: updated };
+    } catch (error) {
+      const feedback = feedbackForSaveFailure(error);
+      return {
+        ...feedback,
+        retryAction: action,
+      };
+    }
+  }
+
+  function clearPendingDrafts(): void {
+    retryDrafts.clear();
+  }
+
+  function expectedTargetOrder(stepId: "step-listen" | "step-speak" | "step-recognize"): readonly string[] {
+    if (stepId === "step-listen") {
+      return ANIMALS_LESSON_V1.lexemes.map((item) => item.lexemeId);
+    }
+    if (stepId === "step-speak") {
+      return ANIMALS_LESSON_V1.sentences.map((item) => item.sentenceId);
+    }
+    return ANIMALS_LESSON_V1.questions.map((item) => item.questionId);
+  }
+
+  return {
+    loadProgress,
+    recordItemCompleted,
+    clearPendingDrafts,
+    expectedTargetOrder,
+  };
+}

@@ -5,6 +5,30 @@
 			"style": {
 				"navigationBarTitleText": "果语"
 			}
+		},
+		{
+			"path": "pages/learn/listen",
+			"style": {
+				"navigationBarTitleText": "听一听"
+			}
+		},
+		{
+			"path": "pages/learn/speak",
+			"style": {
+				"navigationBarTitleText": "跟我说"
+			}
+		},
+		{
+			"path": "pages/learn/recognize",
+			"style": {
+				"navigationBarTitleText": "认一认"
+			}
+		},
+		{
+			"path": "pages/learn/complete",
+			"style": {
+				"navigationBarTitleText": "完成今日学习"
+			}
 		}
 	],
 	"globalStyle": {

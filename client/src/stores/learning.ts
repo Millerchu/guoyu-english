@@ -1,0 +1,85 @@
+import { defineStore } from "pinia";
+import { ref, computed } from "vue";
+import { learningRepository } from "../repositories/platform";
+import {
+  createLearningFlowController,
+  nextRouteAfterStep,
+  nextRouteForProgress,
+  type LessonProgressState,
+  type SaveActionOutcome,
+} from "../learning/learning-flow";
+
+const controller = createLearningFlowController({
+  repository: learningRepository,
+});
+
+export const useLearningStore = defineStore("learning", () => {
+  const progress = ref<LessonProgressState | null>(null);
+  const loading = ref(false);
+  const loadError = ref<string | null>(null);
+  const savingTargetId = ref<string | null>(null);
+  const saveErrorMessage = ref<string | null>(null);
+
+  const hasPreparedTask = computed(() => progress.value !== null);
+  const nextRoute = computed(() => (progress.value ? nextRouteForProgress(progress.value) : null));
+
+  async function refresh(): Promise<LessonProgressState | null> {
+    loading.value = true;
+    loadError.value = null;
+    try {
+      const state = await controller.loadProgress();
+      progress.value = state;
+      return state;
+    } catch (error) {
+      progress.value = null;
+      loadError.value = error instanceof Error ? error.message : "无法读取本地学习进度";
+      return null;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function saveItem(
+    stepId: "step-listen" | "step-speak" | "step-recognize",
+    targetId: string,
+  ): Promise<SaveActionOutcome> {
+    savingTargetId.value = targetId;
+    saveErrorMessage.value = null;
+    try {
+      const outcome = await controller.recordItemCompleted(stepId, targetId);
+      if (outcome.saved) {
+        progress.value = outcome.progress;
+      } else {
+        saveErrorMessage.value = outcome.message;
+      }
+      return outcome;
+    } finally {
+      savingTargetId.value = null;
+    }
+  }
+
+  function clearSaveError(): void {
+    saveErrorMessage.value = null;
+  }
+
+  function routeAfter(stepId: "step-listen" | "step-speak" | "step-recognize"): string {
+    if (!progress.value) {
+      return "/pages/index/index";
+    }
+    return nextRouteAfterStep(progress.value, stepId);
+  }
+
+  return {
+    progress,
+    loading,
+    loadError,
+    savingTargetId,
+    saveErrorMessage,
+    hasPreparedTask,
+    nextRoute,
+    refresh,
+    saveItem,
+    clearSaveError,
+    routeAfter,
+  };
+});
