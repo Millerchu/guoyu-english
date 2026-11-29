@@ -88,11 +88,12 @@ class SystemHealthTest {
                     scripts.add(history.getString("script"));
                     assertThat(history.getBoolean("success")).isTrue();
                 }
-                assertThat(versions).containsSubsequence("1", "2", "3", "5");
-                assertThat(scripts).containsSubsequence(
+                assertThat(versions).containsExactly("1", "2", "3", "4", "5");
+                assertThat(scripts).containsExactly(
                         "V1__baseline.sql",
                         "V2__course_media.sql",
                         "V3__family_child_device.sql",
+                        "V4__sync_ledger.sql",
                         "V5__daily_assignment.sql");
             }
             try (ResultSet tables = statement.executeQuery(
@@ -125,8 +126,8 @@ class SystemHealthTest {
                         "pair_code",
                         "pair_code_child",
                         "client_device",
-                        "device_child_binding",
-                        "daily_assignment");
+                        "device_child_binding", "learning_event", "daily_step_progress", "star_ledger",
+                        "daily_checkin", "badge_award", "sync_change_log", "daily_assignment");
             }
         }
     }

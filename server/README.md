@@ -2,9 +2,9 @@
 
 Java 17 + Spring Boot 3.5.16，**模块化单体**。给一个家用 NAS 装微服务是过度设计，Nacos / Redis / MQ / Seata 一律不引入。
 
-S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/system/health`、Flyway `V1__baseline.sql`。V1 只执行 `SELECT 1`，不建业务表。S04 在 `V2__course_media.sql` 写入课程、词条、媒体和认一认题目，并提供 `GET /api/v1/lessons/{lessonId}?version=`。S06 增加身份：`auth`、`child` 和 Flyway `V3__family_child_device.sql`。S08 增加当天动物课任务和 Flyway V5。同步和七天任务仍在后续阶段。集成测试用 Docker 里的 `postgres:16`。家庭 NAS 尚未验收。
+S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/system/health`、Flyway `V1__baseline.sql`。V1 只执行 `SELECT 1`，不建业务表。S04 在 `V2__course_media.sql` 写入课程、词条、媒体和认一认题目，并提供 `GET /api/v1/lessons/{lessonId}?version=`。S06 增加身份：`auth`、`child` 和 Flyway `V3__family_child_device.sql`。S07 的 V4 新增事件、每日进度、跟读星、贴纸与 Pull 日志。S08 的 V5 增加当天动物课任务。集成测试用 Docker 里的 `postgres:16`。家庭 NAS 尚未验收。
 
-下面的模块划分里，还没有控制器的目录仍是后续阶段的目标。健康检查、动物课查询、身份和今日任务接口已经实现。
+下面的模块划分里，还没有控制器的目录仍是后续阶段的目标。健康检查、动物课查询、身份、同步和今日任务接口已经实现。
 
 ## 技术基线
 
@@ -110,8 +110,7 @@ H5 能否显示这些 SVG 留到 S10。若到时不能显示，再把同一图�
 
 同一儿童同一学习日只有一条 `daily_assignment`。首次领取写入快照，随后读取原行。
 `snapshotHash` 是数据库中 JSONB 转为文本后以 UTF-8 计算的 SHA-256，客户端可用它识别快照版本。
-V4 预留给 S07，S08 分支使用独立测试库验证 V5。需要同时使用两个阶段时，先在部署基线中集齐 V4 和 V5，
-再迁移长期使用的数据库。
+主干按 V4 同步账本、V5 今日任务的顺序执行 Flyway 迁移。
 
 下面其余路径仍是目标目录，还没有控制器。
 
