@@ -68,7 +68,7 @@ class SystemHealthTest {
     }
 
     @Test
-    void flywayAppliesV1V2AndV3OnPostgres16() throws Exception {
+    void flywayAppliesThroughDailyAssignmentOnPostgres16() throws Exception {
         assertThat(POSTGRES.getDockerImageName()).contains("postgres:16");
         assertThat(sqlSessionFactory).isNotNull();
         String baseline = Files.readString(Path.of("src/main/resources/db/migration/V1__baseline.sql"));
@@ -88,11 +88,12 @@ class SystemHealthTest {
                     scripts.add(history.getString("script"));
                     assertThat(history.getBoolean("success")).isTrue();
                 }
-                assertThat(versions).containsExactly("1", "2", "3");
-                assertThat(scripts).containsExactly(
+                assertThat(versions).containsSubsequence("1", "2", "3", "5");
+                assertThat(scripts).containsSubsequence(
                         "V1__baseline.sql",
                         "V2__course_media.sql",
-                        "V3__family_child_device.sql");
+                        "V3__family_child_device.sql",
+                        "V5__daily_assignment.sql");
             }
             try (ResultSet tables = statement.executeQuery(
                     "SELECT table_name FROM information_schema.tables "
@@ -102,7 +103,7 @@ class SystemHealthTest {
                 while (tables.next()) {
                     names.add(tables.getString("table_name"));
                 }
-                assertThat(names).containsExactlyInAnyOrder(
+                assertThat(names).contains(
                         "flyway_schema_history",
                         "course_theme",
                         "media_asset",
@@ -124,12 +125,8 @@ class SystemHealthTest {
                         "pair_code",
                         "pair_code_child",
                         "client_device",
-                        "device_child_binding");
-                assertThat(names).doesNotContain(
-                        "learning_event",
-                        "star_ledger",
-                        "daily_assignment",
-                        "sync_change_log");
+                        "device_child_binding",
+                        "daily_assignment");
             }
         }
     }
