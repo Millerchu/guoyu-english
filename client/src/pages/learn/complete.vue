@@ -43,9 +43,12 @@
       </view>
 
       <view class="local-note" data-testid="complete-local-note">
-        <text class="local-note-text">
+        <text v-if="store.progress.pendingOutboxCount" class="local-note-text">
           本机已记录 {{ store.progress.pendingOutboxCount }} 条待同步学习记录，联网同步后会更新最终星星与贴纸。
         </text>
+        <text v-else-if="store.progress.stickerGranted" class="local-note-text">今日贴纸已获得。</text>
+        <text v-else-if="store.progress.rejectedOutboxCount" class="local-note-text">有学习记录待核对，已保留在本机。</text>
+        <text v-else class="local-note-text">正在确认今日奖励。</text>
       </view>
 
       <PrimaryCandyButton label="回到首页" variant="success" test-id="complete-home-btn" @click="goHome" />
@@ -58,9 +61,11 @@ import { computed, onMounted } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import { HOME_ROUTE, STEP_TITLES } from "../../learning/animals-lesson";
+import { useConnectionStore } from "../../stores/connection";
 import { useLearningStore } from "../../stores/learning";
 
 const store = useLearningStore();
+const connection = useConnectionStore();
 
 const stepSummary = computed(() => {
   const state = store.progress;
@@ -90,6 +95,7 @@ onMounted(() => {
 
 onShow(() => {
   void store.refresh();
+  void connection.sync();
 });
 
 function continueLearning(): void {

@@ -3,12 +3,13 @@ import type { SyncTransport } from "../api/sync-transport";
 import type { SyncPullQuery } from "../api/sync-types";
 import { SYNC_PUSH_MAX_EVENTS } from "../api/sync-types";
 import type { LearningRepository, OutboxAckResult } from "../repositories/types";
+import { pullScope } from "../repositories/task-activity";
 import { backoffDelayMs } from "./backoff";
 import { SyncBusyError, SyncProtocolError, SyncRetryError } from "./errors";
 import { splitSyncPushRequests } from "./push-batch";
 
 export interface SyncRunner {
-  push(streamEpoch: string): Promise<void>;
+  push(streamEpoch: string, childIds?: readonly number[]): Promise<void>;
   pull(query: SyncPullQuery): Promise<void>;
 }
 
@@ -42,7 +43,7 @@ export function createSyncRunner(
   };
 
   return {
-    push(streamEpoch: string): Promise<void> {
+    push(streamEpoch: string, childIds?: readonly number[]): Promise<void> {
       return run(async () => {
         const seen = new Set<string>();
         const fail = (error: unknown): never => {
@@ -51,7 +52,7 @@ export function createSyncRunner(
           });
         };
         for (;;) {
-          const pending = await repository.listOutbox(SYNC_PUSH_MAX_EVENTS);
+          const pending = await repository.listOutbox(SYNC_PUSH_MAX_EVENTS, childIds);
           if (pending.length === 0) {
             attemptIndex = 0;
             return;
@@ -89,7 +90,7 @@ export function createSyncRunner(
               if (!allowed.has(result.eventId)) {
                 throw new SyncProtocolError("响应里的 eventId 不在本批 outbox 中");
               }
-              await repository.ackOutbox(result.eventId, ackStatus(result.status, result.code), result.settlement);
+              await repository.ackOutbox(result.eventId, ackStatus(result.status, result.code), result.settlement, result.code);
               acked += 1;
             }
             if (acked === 0) {
@@ -118,7 +119,11 @@ export function createSyncRunner(
           if (!response) {
             throw new SyncProtocolError("Pull 响应缺失");
           }
-          await repository.savePullPage(response.changes, response.nextCursor, query.streamEpoch + ":" + query.childId);
+          if (!/^\d+$/.test(response.nextCursor) || BigInt(response.nextCursor) < BigInt(cursor || "0")
+              || (response.hasMore && BigInt(response.nextCursor) === BigInt(cursor || "0"))) {
+            throw new SyncProtocolError("Pull 游标没有前进");
+          }
+          await repository.savePullPage(response.changes, response.nextCursor, pullScope(query.streamEpoch, query.childId));
           cursor = response.nextCursor;
           if (!response.hasMore) {
             attemptIndex = 0;

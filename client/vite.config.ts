@@ -6,6 +6,7 @@ import uni from "@dcloudio/vite-plugin-uni";
 
 const MEDIA_PREFIX = "/media/";
 const MEDIA_ROOT = path.resolve(__dirname, "../media-samples");
+const apiProxy = { "/api": process.env.GUOYU_DEV_API_ORIGIN || "http://127.0.0.1:8080" };
 
 function contentTypeFor(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -93,6 +94,8 @@ function serveMediaSamplesPlugin(): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [uni(), serveMediaSamplesPlugin()],
+  server: { proxy: apiProxy },
+  preview: { proxy: apiProxy },
   build: {
     cssCodeSplit: false,
     rollupOptions: {

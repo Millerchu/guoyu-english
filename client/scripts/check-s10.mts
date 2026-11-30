@@ -264,7 +264,7 @@ describe("S10 动物课共享契约与学习流", () => {
     const homeSource = readFileSync(new URL("../src/pages/index/index.vue", import.meta.url), "utf8");
     assert.equal(homeSource.includes("s10-fixture"), false);
     assert.equal(homeSource.includes("writePreparedTodayTask"), false);
-    assert.equal(homeSource.includes("childId"), false);
+    assert.doesNotMatch(homeSource, /childId\s*[:=]\s*\d+/);
 
     const recognizeSource = readFileSync(
       new URL("../src/pages/learn/recognize.vue", import.meta.url),

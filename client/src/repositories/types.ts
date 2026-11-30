@@ -39,11 +39,9 @@ export interface OutboxEntry {
 }
 
 /**
- * Pull 变更条目。共享契约只要求先把变更写成功，再推进游标，
- * 没有在客户端接口一节列出条目字段。这里不声明业务字段。
- * S09 按传入对象的 JSON 原样落盘，不另造字段。
+ * Pull 变更按 JSON 落盘。S11 读取时校验服务端已实现的投影。
  */
-export type SyncChange = Record<string, never>;
+export type SyncChange = Readonly<Record<string, unknown>>;
 
 export interface LessonStep {
   readonly stepId: LearningStepId;
@@ -57,8 +55,22 @@ export interface LessonSnapshot {
 
 export interface LearningRepository {
   saveLearningAction(action: LearningAction): Promise<void>;
-  listOutbox(limit: number): Promise<readonly OutboxEntry[]>;
-  ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement): Promise<void>;
+  listOutbox(limit: number, childIds?: readonly number[]): Promise<readonly OutboxEntry[]>;
+  ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string): Promise<void>;
   savePullPage(changes: readonly SyncChange[], nextCursor: string, scope?: string): Promise<void>;
   getLesson(lessonId: string, version: number): Promise<LessonSnapshot>;
+}
+
+export interface TaskActivity {
+  readonly items: readonly { readonly stepId: LearningStepId; readonly targetId: string | null }[];
+  readonly pendingOutboxCount: number;
+  readonly rejectedOutboxCount: number;
+  readonly confirmedStars: number;
+  readonly estimatedStars: number;
+  readonly stickerGranted: boolean;
+}
+
+export interface ConnectedLearningRepository extends LearningRepository {
+  readTaskActivity(childId: number, learningDay: string, streamEpoch?: string): Promise<TaskActivity>;
+  readPullCursor(scope: string): Promise<string>;
 }

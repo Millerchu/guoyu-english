@@ -1,3 +1,5 @@
+import { devicePlatform, nativeServerOrigin } from "../api/device-learning";
+
 export const MEDIA_CACHE_NAME = "guoyu-media-v1";
 export const MEDIA_URL_PREFIX = "/media/";
 
@@ -5,7 +7,7 @@ const sessionBlobUrls = new Map<string, string>();
 
 export function buildMediaRequestUrl(storageKey: string): string {
   const normalized = storageKey.replace(/^\/+/, "");
-  return `${MEDIA_URL_PREFIX}${normalized}`;
+  return `${nativeServerOrigin(devicePlatform())}${MEDIA_URL_PREFIX}${normalized}`;
 }
 
 function getCacheStorage(): CacheStorage | null {
@@ -49,7 +51,7 @@ export async function prepareMediaAssets(storageKeys: readonly string[]): Promis
         cachedKeys.push(key);
         continue;
       }
-      const response = await fetch(url, { cache: "no-cache" });
+      const response = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(8_000) });
       if (!response.ok) {
         failedKeys.push(key);
         continue;

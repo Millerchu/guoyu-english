@@ -4,7 +4,7 @@ import { openIndexedDbDatabase } from "./indexeddb-database";
 import { createLearningRepository } from "./learning-repository";
 import type { LocalDatabase } from "./local-database";
 import { openSqliteDatabase } from "./sqlite-database";
-import type { EventSettlement, LearningAction, LearningRepository, LessonSnapshot, OutboxAckResult, OutboxEntry, SyncChange } from "./types";
+import type { ConnectedLearningRepository, EventSettlement, LearningAction, LessonSnapshot, OutboxAckResult, OutboxEntry, SyncChange } from "./types";
 
 export interface PlatformHost {
   readonly indexedDB?: IDBFactory;
@@ -55,15 +55,15 @@ export async function openPlatformDatabase(host: PlatformHost = readGlobalPlatfo
   return openIndexedDbDatabase({ factory: host.indexedDB });
 }
 
-export function createPlatformLearningRepository(host?: PlatformHost): LearningRepository {
+export function createPlatformLearningRepository(host?: PlatformHost): ConnectedLearningRepository {
   return createLazyRepository(() => openPlatformDatabase(host));
 }
 
-export const learningRepository: LearningRepository = createPlatformLearningRepository();
+export const learningRepository = createPlatformLearningRepository();
 
-function createLazyRepository(open: () => Promise<LocalDatabase>): LearningRepository {
-  let pending: Promise<LearningRepository> | null = null;
-  const ready = (): Promise<LearningRepository> => {
+function createLazyRepository(open: () => Promise<LocalDatabase>): ConnectedLearningRepository {
+  let pending: Promise<ConnectedLearningRepository> | null = null;
+  const ready = (): Promise<ConnectedLearningRepository> => {
     if (!pending) {
       pending = open()
         .then((db) => createLearningRepository(db))
@@ -78,17 +78,23 @@ function createLazyRepository(open: () => Promise<LocalDatabase>): LearningRepos
     saveLearningAction(action: LearningAction): Promise<void> {
       return ready().then((repository) => repository.saveLearningAction(action));
     },
-    listOutbox(limit: number): Promise<readonly OutboxEntry[]> {
-      return ready().then((repository) => repository.listOutbox(limit));
+    listOutbox(limit: number, childIds?: readonly number[]): Promise<readonly OutboxEntry[]> {
+      return ready().then((repository) => repository.listOutbox(limit, childIds));
     },
-    ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement): Promise<void> {
-      return ready().then((repository) => repository.ackOutbox(eventId, result, settlement));
+    ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string): Promise<void> {
+      return ready().then((repository) => repository.ackOutbox(eventId, result, settlement, rejectionCode));
     },
     savePullPage(changes: readonly SyncChange[], nextCursor: string, scope?: string): Promise<void> {
       return ready().then((repository) => repository.savePullPage(changes, nextCursor, scope));
     },
     getLesson(lessonId: string, version: number): Promise<LessonSnapshot> {
       return ready().then((repository) => repository.getLesson(lessonId, version));
+    },
+    readTaskActivity(childId, learningDay, streamEpoch) {
+      return ready().then((repository) => repository.readTaskActivity(childId, learningDay, streamEpoch));
+    },
+    readPullCursor(scope) {
+      return ready().then((repository) => repository.readPullCursor(scope));
     },
   };
 }

@@ -1,0 +1,55 @@
+# 果语 API v1
+
+前缀为 `/api/v1`。请求和响应使用 UTF-8 JSON。响应包含 `requestId`、`code`、`message`、`data` 和 UTC ISO-8601 `serverTime`。设备和家长会话都通过 `Authorization: Bearer <token>` 传递，接口按各自要求校验令牌。
+
+## 配对与任务
+
+| 方法与路径 | 权限及输入 | 成功响应的 `data` |
+| --- | --- | --- |
+| GET `/system/health` | 无 | `status`、应用构建 `version` |
+| POST `/parent/bootstrap` | `Idempotency-Key`，正文 `bootstrapCode`、`newPin` | 家庭引导结果和 15 分钟 `parentToken` |
+| POST `/parent/sessions` | 设备令牌，正文 `pin` | 15 分钟家长会话 |
+| GET `/parent/children` | 家长令牌 | 儿童列表 |
+| POST `/parent/children` | 家长令牌、`Idempotency-Key`，正文 `nickname`、`ageBand`、`dailyMinutes`、`timezoneId` | 新建或幂等复用的儿童档案，含 `childId` |
+| POST `/parent/pair-codes` | 家长令牌，正文 `deviceName`、`childIds` | `pairCode`、`childIds`、`expiresAt`，配对码 5 分钟内可兑换一次 |
+| POST `/devices/pair` | 正文 `pairCode`、UUID `deviceId`、`platform`（`H5` 或 `ANDROID`） | `deviceId`、`deviceToken`、`childIds` |
+| GET `/parent/devices` | 家长令牌 | 设备摘要及绑定儿童 |
+| DELETE `/parent/devices/{deviceId}` | 家长令牌 | 撤销结果，重复撤销返回已撤销 |
+| GET `/lessons/{lessonId}?version=` | 无，查询发布的指定课程版本 | 课程主题、词条、句子、步骤与媒体元数据 |
+| GET `/home/today?childId=` | 设备令牌，须绑定该儿童 | `taskId`、`lessonId`、`lessonVersion`、`learningDay`、`requiredStepIds`、`snapshotHash`、`snapshot`，以及 S08 固定默认值 `stepProgress`、`confirmedStars`、`stickerGranted` |
+
+同一儿童在同一上海学习日重复领取返回原任务和快照。首堂动物课冻结 `animals-001` 版本 1，必做步骤是听、说、认。S11 使用 Pull 的进度与奖励投影更新首页。课程图片和音频使用相对存储键，由 H5 同源入口的 `/media/` 提供。资源包清单与校验属于 S15。
+
+## 同步
+
+以下接口使用有效设备令牌。Push 逐条校验儿童绑定，Pull 校验指定儿童。应用先取得代次，再 Push 本设备绑定儿童的待处理事件，最后 Pull 当前儿童的变更。
+
+| 方法与路径 | 请求 | 成功响应的 `data` |
+| --- | --- | --- |
+| GET `/sync/status` | 无查询参数 | `streamEpoch` |
+| POST `/sync/push` | `schemaVersion: 2`、`streamEpoch`、`events`，最多 100 条且 UTF-8 正文不超过 256 KiB | `streamEpoch`、逐条 `results` |
+| GET `/sync/pull` | `childId`、`streamEpoch`、`cursor`（首次用 `0`）、`limit`（1–500，服务端单页最多 20 条） | `streamEpoch`、`changes`、字符串 `nextCursor`、`hasMore` |
+
+事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType: "STEP_FINISHED"`、`stepId`，逐项完成时传 `targetId`。跟读传 `sentenceId`，听与认分别传 `lexemeId` 和 `questionId`。重试保持原事件 ID、儿童、时间和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
+
+每条 ACK 返回 `eventId` 和 `status`。状态为 `ACCEPTED` 或 `DUPLICATE` 时，返回 `streamEpoch`、字符串 `commitCursor` 和 `grantOutcomes`。状态为 `REJECTED` 时，返回 `code`，客户端保留被拒记录及其原因。相同事件 ID 携带不同载荷时以 `EVENT_ID_REUSED` 拒绝。事件、奖励和变更日志按单条事务提交，一个批次可以部分成功。
+
+Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`。客户端按代次和儿童持久化变更与游标，两者在同一端侧事务提交。
+
+| `resource` | `value` 与用途 |
+| --- | --- |
+| `reward_summary:{childId}` | `streamEpoch`、`settlementCursor`、累计 `confirmedStars`、接收窗口内的 `grants`。首页累计确认星加上该快照尚未覆盖的本机预估星 |
+| `star_ledger:{grantKey}` | `grantKey`、`delta`。跟读奖励键为 `{childId}:{learningDay}:SPEAK_STAR:{sentenceId}` |
+| `daily_step_progress:{childId}:{learningDay}:{stepId}` | `learningDay`、`stepId`、`completed`，回显已完成的步骤 |
+| `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
+
+## 错误与重试
+
+| 结果 | 客户端处理 |
+| --- | --- |
+| HTTP 400 `INVALID_ARGUMENT` | 检查请求、当前绑定或配对码 |
+| HTTP 401 `DEVICE_REVOKED` | 停止同步，引导家长重新配对，保留本地学习记录 |
+| HTTP 409 `EVENT_CONFLICT` / `STREAM_EPOCH_CHANGED` | 停止本轮同步，保留原队列。同步代次变化时提示家长检查家庭服务 |
+| 单条 `EVENT_TOO_OLD`、`TIME_REVIEW_REQUIRED`、`EVENT_ID_REUSED` | 记录该条拒绝原因 |
+| HTTP 413 | 保留记录并按约定限制拆批 |
+| HTTP 429 或网络、服务临时错误 | 保留队列。限流按 `Retry-After`，其他临时错误按退避间隔重试 |

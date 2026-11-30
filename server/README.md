@@ -106,7 +106,7 @@ H5 能否显示这些 SVG 留到 S10。若到时不能显示，再把同一图�
 `snapshotHash` 和 `snapshot`。快照冻结动物课版本 1 的内容、题目顺序、时区和规则版本。
 三个必做步骤是 `step-listen`、`step-speak`、`step-recognize`。
 `stepProgress` 以步骤 ID 为键，S08 返回 0，`confirmedStars` 返回 0，
-`stickerGranted` 返回 false，联调阶段接入同步投影。
+`stickerGranted` 返回 false。S11 首页通过 Pull 读取已确认的进度和奖励投影，接口字段见 [API v1](../docs/api/api-v1.md)。
 
 同一儿童同一学习日只有一条 `daily_assignment`。首次领取写入快照，随后读取原行。
 `snapshotHash` 是数据库中 JSONB 转为文本后以 UTF-8 计算的 SHA-256，客户端可用它识别快照版本。
@@ -137,8 +137,8 @@ H5 能否显示这些 SVG 留到 S10。若到时不能显示，再把同一图�
 | GET | `/content/packs` | 可用资源包与版本 |
 | GET | `/content/packs/{id}/manifest` | 文件列表 + sha256 + size |
 | POST | `/sync/push` | 批量上报，逐条 `eventId` 幂等 |
-| GET | `/sync/pull?cursor=N&limit=100` | 增量快照 + nextCursor |
-| GET | `/sync/status` | 上次同步时间、待同步数 |
+| GET | `/sync/pull?childId=&streamEpoch=&cursor=&limit=` | 指定绑定儿童的增量变更和 `nextCursor` |
+| GET | `/sync/status` | 当前设备所属家庭的 `streamEpoch` |
 | GET | `/system/health` | 已实现，见上一节。进程存活与构建版本，不探测 NAS |
 
 ## 幂等与事务——这块做错整个项目就废了

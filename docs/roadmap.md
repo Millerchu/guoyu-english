@@ -27,7 +27,7 @@
 - 某一行改为「已合并」后，按「波次」表检查其他行。依赖都已合并的阶段改为「可开始」，其余保持「等待依赖」。
 - 状态只有这四种：已合并、进行中、可开始、等待依赖。
 
-本表核对日期为 2026-11-30。S01–S06、S08、S09 已合并。S07 的同步实现已进入主干，阶段状态仍登记为进行中。S10、S14、S21 可开始。S11 仍在等待 S07 阶段确认和 S10 学习页面。
+本表核对日期为 2026-11-30。S01–S10 已进入主干，S07 同步实现对应 `2b5fc4c`，S10 学习页对应 `fb96895`。S11 已在本地完成接线和 H5 联调，等待提交审阅。S13、S14 和 S21 的前置代码已齐。
 
 | 阶段 | 一句话 | 状态 | PR | 负责助手 | 合并日期 |
 | --- | --- | --- | --- | --- | --- |
@@ -37,13 +37,13 @@
 | S04 | 动物课表、五个自制 SVG、课程种子 | 已合并 | [#6](https://github.com/Millerchu/guoyu-english/pull/6) | Cursor 云端助手 | 2026-10-31 |
 | S05 | 可替换慢速 TTS 和十段示例音频 | 已合并 | [#4](https://github.com/Millerchu/guoyu-english/pull/4) | | 2026-10-29 |
 | S06 | 空库引导、建档、配对码 | 已合并 | [#8](https://github.com/Millerchu/guoyu-english/pull/8) | Cursor Agent | 2026-10-31 |
-| S07 | 幂等同步、句子跟读星、每日贴纸 | 进行中 | | Codex | |
+| S07 | 幂等同步、句子跟读星、每日贴纸 | 已合并 | | Codex | |
 | S08 | 当天三步任务和首页接口 | 已合并 | [#10](https://github.com/Millerchu/guoyu-english/pull/10) | Codex | 2026-11-30 |
 | S09 | 本地状态与 outbox | 已合并 | [#9](https://github.com/Millerchu/guoyu-english/pull/9) | cursor-agent | 2026-10-31 |
-| S10 | 听、说、认、完成页 | 可开始 | | | |
-| S11 | 端云联调 | 等待依赖 | | | |
+| S10 | 听、说、认、完成页 | 已合并 | | | 2026-11-30 |
+| S11 | 端云联调 | 进行中 | | Codex | |
 | S12 | 读一句页面和一局课程小游戏 | 等待依赖 | | | |
-| S13 | 麦克风失败时跳过 | 等待依赖 | | | |
+| S13 | 麦克风失败时跳过 | 可开始 | | | |
 | S14 | 冻结未来七天任务 | 可开始 | | | |
 | S15 | 资源包校验 | 等待依赖 | | | |
 | S16 | 家长今日概览 | 等待依赖 | | | |
@@ -411,6 +411,13 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 验收标准：本地或 Compose 后端加 H5，走完配对、五句跟读和同步。该句只有一颗跟读星，当天只有一张贴纸。同一 outbox 再推一次，星星数量不变。首页能看到进度和星星。PR 写命令、结果和截图。
 - 不要碰：七天发行、日历、录音上传、题目文案。
 - 风险：HTTP 页面可能拒绝录音。结果里分开写页面联调和录音限制。
+
+2026-11-30 本机验证使用 Windows、Edge/Playwright 模拟麦克风、Spring Boot 和独立 PostgreSQL 16.14。
+
+- 在 `client/` 运行 `npm run type-check`、`npm run check:repository`、`npm run check:storage`、`npm run check:s10` 和 `npm run build:h5`，类型检查、30 项自动检查和正式 H5 构建通过。
+- 在 `server/` 打包启动，对空测试库应用 Flyway V1–V5。设置 `S07_TEST_DATABASE`、`S07_TEST_USER` 和 `S07_TEST_PASSWORD` 后运行 `mvnw.cmd -Dtest=SyncLedgerTest test`，同步账本回归通过。
+- 用正式 H5 构建走真实配对与今日任务接口。阻断浏览器访问 API 和媒体路径，仍能用缓存完成三步，刷新后保留 15 条待同步记录。解除阻断后首页三个步骤均为 5/5，确认 5 颗跟读星和 1 张当日贴纸。原批次重放的 15 条均返回 `DUPLICATE`。撤销设备后提示重新配对。
+- 浏览器页面由本机预览服务提供。实机麦克风、Android APK、家庭 NAS、可信 HTTPS 与整站离线冷启动尚待验收。
 
 ## S12 读一句与课程小游戏
 
