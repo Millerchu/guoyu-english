@@ -11,7 +11,7 @@ import {
 import { encodeSyncPushRequest } from "./sync-json";
 import { InvalidArgumentError } from "../repositories/errors";
 import { parseToken } from "../repositories/record-parse";
-import type { EventSettlement, SyncChange } from "../repositories/types";
+import type { EventSettlement } from "../repositories/types";
 
 export interface FetchInit {
   readonly method: string;
@@ -45,6 +45,13 @@ export interface SyncHttpTransportOptions {
 }
 
 const RESPONSE_TEXT_MAX = 1024 * 1024;
+
+export function createApiRequest(options: SyncHttpTransportOptions = {}) {
+  return async (method: string, path: string, body?: string): Promise<unknown> => readData(await send(
+    options.fetchImpl ?? defaultFetch, joinUrl(options.baseUrl ?? "", path),
+    { method, headers: headers(options.deviceToken), body },
+  ));
+}
 
 export function createSyncHttpTransport(options: SyncHttpTransportOptions = {}): SyncTransport & { status(): Promise<string> } {
   const fetchImpl = options.fetchImpl ?? defaultFetch;
@@ -184,7 +191,7 @@ async function readJson(response: FetchResponse): Promise<unknown> {
   try {
     text = await response.text();
   } catch {
-    throw new ApiResponseError(response.status, "INTERNAL_ERROR", "");
+    throw new NetworkError();
   }
   if (text.length > RESPONSE_TEXT_MAX) {
     throw new ApiResponseError(response.status, "INTERNAL_ERROR", "");
@@ -276,18 +283,10 @@ function parsePullData(data: unknown): SyncPullResponseData {
     changes.push(change);
   }
   return {
-    changes: asSyncChanges(changes),
+    changes,
     nextCursor: data.nextCursor,
     hasMore: data.hasMore,
   };
-}
-
-/**
- * 契约没有列出 Pull 条目字段。这里保留服务端 JSON，
- * 只为了满足仓储参数的现有类型。
- */
-function asSyncChanges(changes: readonly Record<string, unknown>[]): readonly SyncChange[] {
-  return changes as unknown as readonly SyncChange[];
 }
 
 function isApiCode(value: unknown): value is ApiCode {
@@ -318,5 +317,5 @@ function joinUrl(baseUrl: string, path: string): string {
 }
 
 const defaultFetch: FetchLike = (input, init) => {
-  return fetch(input, init);
+  return fetch(input, { ...init, signal: AbortSignal.timeout(8_000) });
 };

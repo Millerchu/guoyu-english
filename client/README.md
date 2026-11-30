@@ -3,7 +3,7 @@
 uni-app（Vue 3 + TypeScript + Pinia）单套代码，同时输出 **Android APK** 与 **H5**。
 儿童端与家长端页面都在这一套工程里，不拆两个仓库。
 
-当前已接上 S09 的本地仓储与 S10 的动物课学习流（听一听、跟我说、认一认、完成页）。H5 用 IndexedDB + Cache Storage，Android 用同一套接口上的 SQLite 与录音适配。学习动作和 outbox、预估星星在同一个事务里写入；失败时不会显示已保存。`eventId` 由调用方创建，重试不更换。新学习动作必须带儿童 ID、UUID eventId 和动作发生时的 UTC 时间。缺少归属或时间的旧事件留在本地，由发送队列跳过。Push 体带 `schemaVersion=2` 和原来的 `eventId`，走 `/api/v1/sync/push`。生产首页不写死儿童身份或构造权威任务；配对、今日任务正式接线、端云同步与奖励回显留待 S11，麦克风跳过留待 S13。Android 适配没有真机或模拟器结果。
+S11 在动物课「听一听、跟我说、认一认、完成页」上接入配对码、今日任务与端云同步。首页从本地进度和 Pull 投影回显已完成步骤、累计星星和今日贴纸。H5 用 IndexedDB + Cache Storage，Android 使用 SQLite 和原生录音适配。学习动作、outbox 与预估星星在同一个事务里写入，重试沿用原 UUID、儿童 ID 和 UTC 发生时间。缺少归属或时间的旧事件仍留在本机。麦克风跳过留待 S13。Android 尚无 APK 或设备验收结果。
 
 ## 技术基线
 
@@ -11,7 +11,7 @@ uni-app（Vue 3 + TypeScript + Pinia）单套代码，同时输出 **Android APK
 | --- | --- | --- |
 | 框架 | uni-app（Vue 3 语法） | 官方 `dcloudio/uni-preset-vue#vite-ts`。npm 包 `3.0.0-5020620260917001`，构建日志为 Compiler version 5.26（vue3） |
 | 语言 | TypeScript | 不允许在业务代码里写 `any` 兜底 |
-| 状态 | Pinia `2.1.7` | 已在 `src/main.ts` 接入，学习进度 store 在 `src/stores/learning.ts`。同步状态、儿童档案 store 留待 S11 |
+| 状态 | Pinia `2.1.7` | `src/stores/learning.ts` 管理学习进度，`src/stores/connection.ts` 管理配对与同步 |
 | UI | 主题化自定义儿童组件 | 不直接套 Vant 默认皮肤。已落地 `src/styles/tokens.css` 与 `src/components/` |
 | Node | `^18.0.0 \|\| >=20.0.0` | 与脚手架锁定的 Vite `5.2.8` 的 `engines` 相同 |
 | 包管理 | npm | 锁文件是 `package-lock.json` |
@@ -37,7 +37,7 @@ client/
 │   ├── sync/                     # outbox 拆批、退避、逐条 ACK
 │   ├── api/                      # /api/v1/sync 的类型和 HTTP 传输
 │   ├── styles/tokens.css         # 色板、字号、间距、圆角、主按钮高度
-│   ├── pages.json                # 注册首页与四张 S10 学习页，没有 tabBar
+│   ├── pages.json                # 注册首页、连接设备页与四张学习页
 │   ├── manifest.json             # 应用名「果语」，Android 应用 ID
 │   ├── App.vue
 │   └── main.ts                   # Pinia
@@ -59,6 +59,7 @@ tabBar、游戏入口仍有评审分歧，共享契约没有登记 tabBar。本�
 | 路由 | 页面 | 对应原型 |
 | --- | --- | --- |
 | `pages/index/index` | 首页 / 今日 | 7.2 |
+| `pages/device/pair` | 连接家庭设备 | S11 |
 | `pages/today/today` | 今日学习任务分解 | 7.2 |
 | `pages/learn/listen` | 听一听 | 5.1 ① |
 | `pages/learn/speak` | 跟我说（录音+回放） | 7.3 |
@@ -131,6 +132,10 @@ npm run build:h5
 ```
 
 `check:storage` 覆盖事务回滚、重试不换 `eventId`、Pull 中途失败不推进游标。它使用 Node 内置的 `node:sqlite` 和 `fake-indexeddb`，不能代替浏览器或 Android 真机。
+
+本机 H5 开发服务器将 `/api/` 代理到 `GUOYU_DEV_API_ORIGIN`，默认是 `http://127.0.0.1:8080`。H5 发布包使用同源的 `/api/` 与 `/media/`。Android 构建时用 `VITE_GUOYU_SERVER_ORIGIN` 配置设备信任的 HTTPS 源地址。
+
+家长通过[已实现的身份接口](../docs/api/api-v1.md#配对与任务)引导家庭、建档和生成配对码。学习页在首次在线领取当天任务后可使用本机缓存，供已打开的 H5 应用在服务不可达时学习。跨日领取、H5 冷启动离线与 Android 真机按后续验收计划验证。
 
 `dev:h5` 启动开发服务器。`build:h5` 的页面在 `dist/build/h5/`。
 

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { learningRepository } from "../repositories/platform";
+import { readCurrentDayTask } from "../learning/device-session";
 import {
   createLearningFlowController,
   nextRouteAfterStep,
@@ -11,6 +12,7 @@ import {
 
 const controller = createLearningFlowController({
   repository: learningRepository,
+  getTask: readCurrentDayTask,
 });
 
 export const useLearningStore = defineStore("learning", () => {
@@ -46,7 +48,7 @@ export const useLearningStore = defineStore("learning", () => {
     savingTargetId.value = targetId;
     saveErrorMessage.value = null;
     try {
-      const outcome = await controller.recordItemCompleted(stepId, targetId);
+      const outcome = await controller.recordItemCompleted(stepId, targetId, progress.value?.task.taskId ?? "");
       if (outcome.saved) {
         progress.value = outcome.progress;
       } else {

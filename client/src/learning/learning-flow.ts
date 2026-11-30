@@ -1,10 +1,12 @@
 import { feedbackForSaveFailure, type SaveFailureFeedback } from "../repositories/save-feedback";
 import type {
+  ConnectedLearningRepository,
   LearningAction,
   LearningRepository,
   LearningStepId,
   LessonSnapshot,
   OutboxEntry,
+  TaskActivity,
 } from "../repositories/types";
 import {
   ANIMALS_LESSON_V1,
@@ -35,6 +37,10 @@ export interface LessonProgressState {
   readonly steps: Readonly<Record<"step-listen" | "step-speak" | "step-recognize", StepProgressSummary>>;
   readonly allRequiredCompleted: boolean;
   readonly pendingOutboxCount: number;
+  readonly rejectedOutboxCount: number;
+  readonly confirmedStars: number;
+  readonly estimatedStars: number;
+  readonly stickerGranted: boolean;
 }
 
 export interface PendingActionDraft {
@@ -46,8 +52,9 @@ export type SaveActionOutcome =
   | (SaveFailureFeedback & { readonly retryAction: LearningAction });
 
 export interface LearningFlowControllerOptions {
-  readonly repository: LearningRepository;
+  readonly repository: LearningRepository & Partial<Pick<ConnectedLearningRepository, "readTaskActivity">>;
   readonly taskStorage?: KeyValueStorage | null;
+  readonly getTask?: () => (PreparedTodayTask & { readonly streamEpoch?: string }) | null;
   readonly now?: () => Date;
   readonly createEventId?: () => string;
 }
@@ -57,6 +64,7 @@ export function deriveLessonProgress(
   lesson: AnimalsLessonContent,
   lessonSnapshot: LessonSnapshot,
   outboxEntries: readonly OutboxEntry[],
+  activity?: TaskActivity,
 ): LessonProgressState {
   const validLexemes = new Set(lesson.lexemes.map((item) => item.lexemeId));
   const validSentences = new Set(lesson.sentences.map((item) => item.sentenceId));
@@ -66,17 +74,13 @@ export function deriveLessonProgress(
   const speakSet = new Set<string>();
   const recognizeSet = new Set<string>();
   let listenWholeDone = false;
+  let speakWholeDone = false;
   let recognizeWholeDone = false;
-  let pendingForTask = 0;
 
-  for (const entry of outboxEntries) {
-    if (entry.childId !== task.childId) {
-      continue;
-    }
-    if (shanghaiLearningDay(entry.occurredAt) !== task.learningDay) {
-      continue;
-    }
-    pendingForTask += 1;
+  const items = activity?.items ?? outboxEntries.filter((entry) => entry.childId === task.childId
+    && shanghaiLearningDay(entry.occurredAt) === task.learningDay);
+  const pendingForTask = activity?.pendingOutboxCount ?? items.length;
+  for (const entry of items) {
     if (entry.stepId === "step-listen") {
       if (!entry.targetId) {
         listenWholeDone = true;
@@ -84,7 +88,9 @@ export function deriveLessonProgress(
         listenSet.add(entry.targetId);
       }
     } else if (entry.stepId === "step-speak") {
-      if (entry.targetId && validSentences.has(entry.targetId)) {
+      if (!entry.targetId) {
+        speakWholeDone = true;
+      } else if (validSentences.has(entry.targetId)) {
         speakSet.add(entry.targetId);
       }
     } else if (entry.stepId === "step-recognize") {
@@ -101,7 +107,7 @@ export function deriveLessonProgress(
     : lesson.lexemes.map((item) => item.lexemeId).filter((id) => listenSet.has(id));
   const speakCompletedIds = lesson.sentences
     .map((item) => item.sentenceId)
-    .filter((id) => speakSet.has(id));
+    .filter((id) => speakWholeDone || speakSet.has(id));
   const recognizeCompletedIds = recognizeWholeDone
     ? lesson.questions.map((item) => item.questionId)
     : lesson.questions.map((item) => item.questionId).filter((id) => recognizeSet.has(id));
@@ -148,6 +154,10 @@ export function deriveLessonProgress(
     steps,
     allRequiredCompleted,
     pendingOutboxCount: pendingForTask,
+    rejectedOutboxCount: activity?.rejectedOutboxCount ?? 0,
+    confirmedStars: activity?.confirmedStars ?? 0,
+    estimatedStars: activity?.estimatedStars ?? 0,
+    stickerGranted: activity?.stickerGranted ?? false,
   };
 }
 
@@ -186,7 +196,9 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
   }
 
   async function loadProgress(): Promise<LessonProgressState | null> {
-    const task = readPreparedTodayTask(taskStorage);
+    const task = options.getTask
+      ? options.getTask()
+      : readPreparedTodayTask(taskStorage);
     if (!task) {
       return null;
     }
@@ -194,25 +206,31 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
     if (!content) {
       throw new Error(`暂不支持课程 ${task.lessonId} v${task.lessonVersion}`);
     }
-    const [lessonSnapshot, outbox] = await Promise.all([
-      repository.getLesson(task.lessonId, task.lessonVersion),
-      repository.listOutbox(OUTBOX_RESTORE_LIMIT),
-    ]);
+    const lessonSnapshot = await repository.getLesson(task.lessonId, task.lessonVersion);
+    if (repository.readTaskActivity) {
+      const activity = await repository.readTaskActivity(task.childId, task.learningDay,
+        "streamEpoch" in task && typeof task.streamEpoch === "string" ? task.streamEpoch : undefined);
+      return deriveLessonProgress(task, content, lessonSnapshot, [], activity);
+    }
+    const outbox = await repository.listOutbox(OUTBOX_RESTORE_LIMIT);
     return deriveLessonProgress(task, content, lessonSnapshot, outbox);
   }
 
   async function recordItemCompleted(
     stepId: "step-listen" | "step-speak" | "step-recognize",
     targetId: string,
+    expectedTaskId?: string,
   ): Promise<SaveActionOutcome> {
     const current = await loadProgress();
-    if (!current) {
+    const occurredAt = now().toISOString();
+    if (!current || (expectedTaskId !== undefined && current.task.taskId !== expectedTaskId)
+        || (options.getTask && shanghaiLearningDay(occurredAt) !== current.task.learningDay)) {
       return {
         saved: false,
         message: "还没有准备好今日任务，没有保存",
         retryAction: {
           childId: 0,
-          occurredAt: now().toISOString(),
+          occurredAt,
           eventId: createEventId(),
           stepId,
           targetId,
@@ -225,10 +243,10 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
       return { saved: true, progress: current };
     }
 
-    const key = draftKey(current.task.childId, stepId, targetId);
+    const key = current.task.learningDay + ":" + draftKey(current.task.childId, stepId, targetId);
     const action: LearningAction = retryDrafts.get(key) ?? {
       childId: current.task.childId,
-      occurredAt: now().toISOString(),
+      occurredAt,
       eventId: createEventId(),
       stepId,
       targetId,

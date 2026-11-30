@@ -1,5 +1,10 @@
 <script setup lang="ts">
+import { onShow } from "@dcloudio/uni-app";
+import { useConnectionStore } from "./stores/connection";
 import "./styles/tokens.css";
+
+const connection = useConnectionStore();
+onShow(() => connection.start());
 </script>
 
 <style>

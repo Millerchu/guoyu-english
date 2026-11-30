@@ -40,7 +40,8 @@ import { detectPlatformKind } from "../src/repositories/platform.ts";
 import { feedbackForSaveFailure } from "../src/repositories/save-feedback.ts";
 import { bindSql } from "../src/repositories/sql-executor.ts";
 import { openSqliteDatabase } from "../src/repositories/sqlite-database.ts";
-import type { LearningRepository, SyncChange } from "../src/repositories/types.ts";
+import { pullScope } from "../src/repositories/task-activity.ts";
+import type { ConnectedLearningRepository, LearningRepository, SyncChange } from "../src/repositories/types.ts";
 import { backoffDelayMs } from "../src/sync/backoff.ts";
 import { SyncBusyError, SyncRetryError } from "../src/sync/errors.ts";
 import { splitSyncPushRequests, syncPushRequestBytes } from "../src/sync/push-batch.ts";
@@ -65,7 +66,7 @@ async function rejected(work: () => Promise<unknown>): Promise<unknown> {
 
 interface Session {
   readonly db: LocalDatabase & WriteFaultInjection;
-  readonly repository: LearningRepository;
+  readonly repository: ConnectedLearningRepository;
   close(): Promise<void>;
   reopen(): Promise<Session>;
 }
@@ -88,7 +89,7 @@ function track(initial: Session): Session {
   return tracked;
 }
 
-function repositoryFor(db: LocalDatabase, now: () => Date = fixedNow): LearningRepository {
+function repositoryFor(db: LocalDatabase, now: () => Date = fixedNow): ConnectedLearningRepository {
   return createLearningRepository(db, { now });
 }
 
@@ -492,11 +493,68 @@ test("Pull 第二页失败时停在上一页游标", async () => {
       () => runner.pull({ childId: "child-1", streamEpoch: "epoch-1", cursor: "", limit: 100 }),
       SyncRetryError,
     );
-    const cursor = await db.transaction("readonly", (tx) => tx.get("pullCursor", "epoch-1:child-1"));
+    const cursor = await db.transaction("readonly", (tx) => tx.get("pullCursor", pullScope("epoch-1", "child-1")));
     assert.equal(cursor?.nextCursor, "1");
     const stored = await db.transaction("readonly", (tx) => tx.list("pullChange"));
     assert.equal(stored.length, 1);
     assert.equal(stored[0]?.json.includes("seq"), true);
+  } finally {
+    await db.close();
+  }
+});
+
+test("学习进度在 ACK 后保留，Pull 按儿童和代次确认星星与贴纸", async () => {
+  const db = await openSqliteDatabase(createNodeSqliteExecutor());
+  try {
+    const repository = repositoryFor(db);
+    const { childId } = actionContext;
+    const day = "2026-10-31";
+    const epoch = "epoch-1";
+    const scope = pullScope(epoch, childId);
+    const grantKey = `${childId}:${day}:SPEAK_STAR:sentence-cat`;
+    const action = { ...actionContext, eventId: fixtureId(101), stepId: "step-speak", targetId: "sentence-cat" } as const;
+    await repository.saveLearningAction(action);
+    await repository.saveLearningAction({ ...action, childId: 2, eventId: fixtureId(102) });
+    assert.deepEqual((await repository.listOutbox(100, [childId])).map((item) => item.eventId), [action.eventId]);
+    assert.equal((await repository.readTaskActivity(childId, day, epoch)).estimatedStars, 1);
+    await repository.ackOutbox(action.eventId, "ACCEPTED", {
+      streamEpoch: epoch, commitCursor: "2", grantOutcomes: [{ grantKey, delta: 1, status: "CONFIRMED" }],
+    });
+    await repository.ackOutbox(action.eventId, "DUPLICATE");
+    const acknowledged = await repository.readTaskActivity(childId, day, epoch);
+    assert.equal(acknowledged.pendingOutboxCount, 0);
+    assert.deepEqual(acknowledged.items, [{ stepId: "step-speak", targetId: "sentence-cat" }]);
+    assert.equal(acknowledged.estimatedStars, 1);
+
+    await repository.savePullPage([
+      { seq: 1, operation: "UPSERT", resource: `star_ledger:${grantKey}`, value: { grantKey, delta: 1 } },
+    ], "1", scope);
+    assert.equal((await repository.readTaskActivity(childId, day, epoch)).estimatedStars, 1);
+    const page = [
+      { seq: 2, operation: "UPSERT", resource: "reward_summary:1",
+        value: { streamEpoch: epoch, settlementCursor: 2, confirmedStars: 1, grants: [{ grantKey, delta: 1 }] } },
+      { seq: 3, operation: "UPSERT", resource: `daily_step_progress:1:${day}:step-listen`,
+        value: { stepId: "step-listen", learningDay: day, completed: true } },
+      { seq: 4, operation: "UPSERT", resource: `daily_checkin:1:${day}`,
+        value: { learningDay: day, sticker: "CHECKIN_STICKER" } },
+    ];
+    await repository.savePullPage(page, "4", scope);
+    await repository.savePullPage(page, "4", scope);
+    const confirmed = await repository.readTaskActivity(childId, day, epoch);
+    assert.equal(confirmed.confirmedStars, 1);
+    assert.equal(confirmed.estimatedStars, 0);
+    assert.equal(confirmed.stickerGranted, true);
+    assert.ok(confirmed.items.some((item) => item.stepId === "step-listen" && item.targetId === null));
+    assert.equal((await repository.readTaskActivity(childId, day, "old-epoch")).stickerGranted, false);
+    assert.equal((await repository.readTaskActivity(2, day, epoch)).confirmedStars, 0);
+    assert.equal(await repository.readPullCursor(scope), "4");
+
+    await repository.ackOutbox(fixtureId(102), "REJECTED", undefined, "EVENT_TOO_OLD");
+    const rejectedActivity = await repository.readTaskActivity(2, day, epoch);
+    assert.equal(rejectedActivity.estimatedStars, 0);
+    assert.equal(rejectedActivity.rejectedOutboxCount, 1);
+    const journal = await db.transaction("readonly", (tx) => tx.get("ackJournal", fixtureId(102)));
+    assert.equal(JSON.parse(journal!.settlementJson!).rejectionCode, "EVENT_TOO_OLD");
   } finally {
     await db.close();
   }

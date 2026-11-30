@@ -18,23 +18,62 @@
         </view>
       </view>
 
-      <button class="home-start" data-testid="home-start-btn" @click="onStart">
+      <view v-if="store.progress" class="home-rewards" data-testid="home-rewards" aria-live="polite">
+        <text class="home-star-count">★ {{ store.progress.confirmedStars + store.progress.estimatedStars }} 颗星</text>
+        <text v-if="store.progress.estimatedStars">含 {{ store.progress.estimatedStars }} 颗待确认</text>
+        <text v-if="store.progress.stickerGranted" class="home-sticker">今日贴纸已获得</text>
+      </view>
+
+      <button class="home-start" data-testid="home-start-btn" :disabled="startDisabled" @click="onStart">
         {{ buttonLabel }}
       </button>
 
-      <text v-if="hint.length > 0" class="home-hint" data-testid="home-hint">{{ hint }}</text>
+      <text v-if="hintText" class="home-hint" data-testid="home-hint" aria-live="polite">{{ hintText }}</text>
+      <view v-if="connection.paired" class="home-actions">
+        <picker
+          v-if="connection.childIds.length > 1"
+          :range="childLabels"
+          :value="selectedChildIndex"
+          :disabled="connection.syncing"
+          @change="onSelectChild"
+        >
+          <text class="home-action">{{ childLabels[selectedChildIndex] }} · 切换</text>
+        </picker>
+        <PrimaryCandyButton
+          v-if="store.progress"
+          class="home-sync-action"
+          label="同步学习记录"
+          variant="soft"
+          test-id="home-sync"
+          :disabled="connection.syncing"
+          @click="syncHome"
+        />
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed } from "vue";
 import { onShow } from "@dcloudio/uni-app";
+import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import { STEP_TITLES } from "../../learning/animals-lesson";
+import { useConnectionStore } from "../../stores/connection";
 import { useLearningStore } from "../../stores/learning";
 
 const store = useLearningStore();
-const hint = ref("");
+const connection = useConnectionStore();
+const childLabels = computed(() => connection.childIds.map((_, index) => `儿童 ${index + 1}`));
+const selectedChildIndex = computed(() => Math.max(0, connection.childIds.findIndex((id) => id === connection.selectedChildId)));
+const startDisabled = computed(() => !store.progress && connection.syncing);
+const hintText = computed(() => {
+  if (store.loadError) return store.loadError;
+  if (connection.syncing) return "正在同步学习记录…";
+  if (connection.status) return connection.status;
+  if (store.progress?.rejectedOutboxCount) return "有学习记录暂未获得服务确认，已保留在本机";
+  if (!connection.paired) return "请家长使用配对码连接这台设备";
+  return "";
+});
 
 const kickerText = computed(() => {
   if (!store.progress) {
@@ -46,7 +85,7 @@ const kickerText = computed(() => {
 const titleText = computed(() => {
   const state = store.progress;
   if (!state) {
-    return "动物课";
+    return connection.paired ? "动物课" : "欢迎来到果语";
   }
   if (state.allRequiredCompleted) {
     return "今日任务已完成";
@@ -93,7 +132,8 @@ const stepCards = computed(() => {
 const buttonLabel = computed(() => {
   const state = store.progress;
   if (!state) {
-    return "开始学习";
+    if (connection.syncing) return "正在准备";
+    return connection.paired ? "获取今日任务" : "连接家庭设备";
   }
   if (state.allRequiredCompleted) {
     return "查看完成页";
@@ -105,40 +145,27 @@ const buttonLabel = computed(() => {
   return anyProgress ? "继续学习" : "开始学习";
 });
 
-async function refreshHome(): Promise<void> {
-  hint.value = "";
-  const state = await store.refresh();
-  if (store.loadError) {
-    hint.value = store.loadError;
-    return;
-  }
-  if (!state) {
-    hint.value = "";
-  }
-}
-
-onMounted(() => {
-  void refreshHome();
-});
-
 onShow(() => {
-  void refreshHome();
+  void store.refresh();
+  connection.start();
 });
 
 async function onStart(): Promise<void> {
-  hint.value = "";
-  const state = await store.refresh();
-  if (store.loadError) {
-    hint.value = store.loadError;
+  if (!connection.paired) {
+    uni.navigateTo({ url: "/pages/device/pair" });
     return;
   }
-  if (!state || !store.nextRoute) {
-    hint.value = "还没有可学习的今日任务，请先完成设备配对并获取今日任务。";
-    return;
-  }
-  uni.navigateTo({
-    url: store.nextRoute,
-  });
+  if (!await store.refresh()) await connection.sync();
+  if (store.nextRoute) uni.navigateTo({ url: store.nextRoute });
+}
+
+function syncHome(): void {
+  void connection.sync();
+}
+
+function onSelectChild(event: { detail: { value: string | number } }): void {
+  const childId = connection.childIds[Number(event.detail.value)];
+  if (childId !== undefined) void connection.selectChild(childId);
 }
 </script>
 
@@ -275,5 +302,53 @@ async function onStart(): Promise<void> {
   font-size: 16px;
   line-height: 1.5;
   text-align: center;
+}
+
+.home-rewards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 18px;
+  color: var(--gy-color-muted);
+  font-size: 14px;
+}
+
+.home-star-count, .home-sticker {
+  padding: 6px 10px;
+  border-radius: var(--gy-radius-pill);
+  font-weight: 700;
+}
+
+.home-star-count {
+  color: var(--gy-color-ink);
+  background: var(--gy-color-warm-tint);
+}
+
+.home-sticker {
+  color: var(--gy-color-ink);
+  background: var(--gy-color-success-tint);
+}
+
+.home-actions {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.home-action {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  color: var(--gy-color-ink);
+  font-size: 15px;
+  text-decoration: underline;
+}
+
+.home-sync-action {
+  width: 100%;
 }
 </style>

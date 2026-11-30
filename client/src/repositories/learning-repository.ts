@@ -11,6 +11,8 @@ import {
   StorageReadError,
 } from "./errors";
 import { LOCAL_CURSOR_ID, type LocalDatabase, type LocalTransaction } from "./local-database";
+import { shanghaiLearningDay } from "../learning/uuid";
+import { readTaskActivity } from "./task-activity";
 import {
   isLearningStepId,
   isRecord,
@@ -26,7 +28,7 @@ import {
 import type {
   EventSettlement,
   LearningAction,
-  LearningRepository,
+  ConnectedLearningRepository,
   LearningStepId,
   LessonSnapshot,
   OutboxAckResult,
@@ -60,7 +62,7 @@ export interface LearningRepositoryOptions {
 export function createLearningRepository(
   db: LocalDatabase,
   options: LearningRepositoryOptions = {},
-): LearningRepository {
+): ConnectedLearningRepository {
   const now = options.now ?? (() => new Date());
 
   return {
@@ -79,7 +81,7 @@ export function createLearningRepository(
           if (existing || journal) {
             return;
           }
-          const day = new Date(Date.parse(parsed.occurredAt) + 8 * 3600_000).toISOString().slice(0, 10);
+          const day = shanghaiLearningDay(parsed.occurredAt);
           const prefix = parsed.childId + ":" + day + ":";
           const progressKey = prefix + progressKeyOf(parsed.stepId, parsed.targetId);
           const priorProgress = await tx.get("progress", progressKey);
@@ -122,7 +124,7 @@ export function createLearningRepository(
       }
     },
 
-    async listOutbox(limit: number): Promise<readonly OutboxEntry[]> {
+    async listOutbox(limit: number, childIds?: readonly number[]): Promise<readonly OutboxEntry[]> {
       const parsedLimit = parseLimit(limit);
       let rows;
       try {
@@ -132,13 +134,14 @@ export function createLearningRepository(
       }
       return rows
         .filter((row): row is typeof row & { childId: number; occurredAt: string } =>
-          row.status === "PENDING" && row.childId !== undefined && row.occurredAt !== undefined)
+          row.status === "PENDING" && row.childId !== undefined && row.occurredAt !== undefined
+            && (!childIds || childIds.includes(row.childId)))
         .sort((left, right) => left.seq - right.seq || left.eventId.localeCompare(right.eventId))
         .slice(0, parsedLimit)
         .map(toOutboxEntry);
     },
 
-    async ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement): Promise<void> {
+    async ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string): Promise<void> {
       const parsedId = parseToken(eventId, "eventId", 80);
       const parsedResult = parseAckResult(result);
       try {
@@ -157,7 +160,8 @@ export function createLearningRepository(
           await tx.put("ackJournal", {
             eventId: row.eventId,
             result: parsedResult,
-            settlementJson: settlement ? JSON.stringify(settlement) : undefined,
+            settlementJson: settlement ? JSON.stringify(settlement)
+              : rejectionCode ? JSON.stringify({ rejectionCode }) : undefined,
             childId: row.childId,
             occurredAt: row.occurredAt,
             stepId: row.stepId,
@@ -194,13 +198,22 @@ export function createLearningRepository(
               if (BigInt(change.seq) <= saved) continue;
             }
             seq += 1;
-            await tx.put("pullChange", { seq, json });
+            const stored = scope ? JSON.stringify({ scope, change: JSON.parse(json) as unknown }) : json;
+            await tx.put("pullChange", { seq, json: stored });
           }
           await tx.put("pullCursor", { id: scope ?? LOCAL_CURSOR_ID, nextCursor: cursor });
         });
       } catch (error) {
         throw wrapPullError(error);
       }
+    },
+
+    async readPullCursor(scope: string): Promise<string> {
+      return db.transaction("readonly", async (tx) => (await tx.get("pullCursor", scope))?.nextCursor ?? "0");
+    },
+
+    async readTaskActivity(childId, learningDay, streamEpoch) {
+      return db.transaction("readonly", (tx) => readTaskActivity(tx, childId, learningDay, streamEpoch));
     },
 
     async getLesson(lessonId: string, version: number): Promise<LessonSnapshot> {

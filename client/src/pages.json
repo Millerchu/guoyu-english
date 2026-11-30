@@ -7,6 +7,12 @@
 			}
 		},
 		{
+			"path": "pages/device/pair",
+			"style": {
+				"navigationBarTitleText": "连接家庭设备"
+			}
+		},
+		{
 			"path": "pages/learn/listen",
 			"style": {
 				"navigationBarTitleText": "听一听"

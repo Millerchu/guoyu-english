@@ -88,7 +88,7 @@ function readGlobalUniStorage(): UniStorageLike | null {
   return null;
 }
 
-function createDefaultStorage(): KeyValueStorage | null {
+export function createDefaultStorage(): KeyValueStorage | null {
   if (typeof globalThis.localStorage !== "undefined") {
     return {
       getItem: (key) => globalThis.localStorage.getItem(key),
