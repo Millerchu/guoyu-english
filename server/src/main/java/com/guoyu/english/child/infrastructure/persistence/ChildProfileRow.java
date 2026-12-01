@@ -4,7 +4,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 
 /**
- * child_profile 一行。issued_through 由后续阶段写入。
+ * child_profile 一行。issued_through 记录任务发行到的最后一个学习日。
  */
 public class ChildProfileRow {
 

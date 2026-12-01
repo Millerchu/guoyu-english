@@ -20,6 +20,7 @@
 - 本指南建立时（2026-10-22），仓库仅有设计与目录说明。截至 2026-10-31：S01 已落地 `server/pom.xml`、Maven Wrapper、健康检查和 `V1__baseline.sql`；S02 已落地 `client/package.json` 与可构建的 H5 首页壳；S05 已落地动物课示范音频和 TTS 工具；S04 已落地动物课查询和 `V2__course_media.sql`；S03 已落地 `deploy/docker-compose.yml`、`.env.example`、Nginx、`server/Dockerfile` 和 H5 镜像构建文件；S06 已落地空库引导、建档、配对和 `V3__family_child_device.sql`。本机 Compose 不等于家庭 NAS 已验收，应用仍未发布。进度以 [docs/roadmap.md](docs/roadmap.md) 的进度表为准。后续阶段先核对现状，再更新本段。
 - 截至 2026-11-30，S07 同步账本、S08 今日任务、S09 本地仓储与 outbox、S10 动物课学习页和 S11 端云联调已进入主干。S11 串联设备配对、领取今日任务、Push/Pull 与奖励回显，并通过本机 H5 联调。
 - S12 已在主干实现读一句、课程小游戏及五步新任务，兼容旧三步任务。S13 实现「跟我说」录音不可用时的跳过和补录，分支状态见路线图。
+- S14 实现建档和首次领取时冻结七天任务，绑定设备可批量领取快照。学习日沿用上海时区，客户端仍通过今日任务入口学习。
 - 当前设计选型：uni-app + Vue 3 + TypeScript；Java 17 + Spring Boot 3.x 模块化单体；PostgreSQL 16+；Flyway；Docker Compose。具体依赖与工具版本须在脚手架中锁定，不能从其他项目照搬 Java 8、JDK 21、Node 22 或其他版本要求。
 - 不主动引入微服务拆分、Nacos、Seata、Redis、消息队列等额外基础设施；新增依赖先判断现有单体和数据库是否足够。
 - 正式设计文件实际位于 [docs/设计文档/guoyu-english-detailed-design-v1.9.docx](docs/设计文档/guoyu-english-detailed-design-v1.9.docx)。V1.9 是当前设计版本，不代表应用已经发布。V1.7 与 V1.8 只作归档。

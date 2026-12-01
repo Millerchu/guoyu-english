@@ -108,7 +108,8 @@ class OnboardingFlowTest {
     void migratesV2CourseThenV3Identity() throws Exception {
         List<Map<String, Object>> versions = jdbcTemplate.queryForList(
                 "SELECT version, success FROM flyway_schema_history ORDER BY installed_rank");
-        assertThat(versions).extracting(row -> row.get("version").toString()).containsExactly("1", "2", "3", "4", "5");
+        assertThat(versions).extracting(row -> row.get("version").toString())
+                .containsExactly("1", "2", "3", "4", "5", "5.1");
         assertThat(versions).allMatch(row -> Boolean.TRUE.equals(row.get("success")));
 
         List<String> tables = jdbcTemplate.queryForList(
@@ -140,6 +141,38 @@ class OnboardingFlowTest {
                         + "WHERE table_name = 'child_profile' AND column_name = 'issued_through'",
                 String.class);
         assertThat(issuedType).isEqualTo("date");
+    }
+
+    @Test
+    void rollsBackChildAndIdempotencyWhenInitialAssignmentSetFails() throws Exception {
+        JsonNode created = envelope(post("/api/v1/parent/bootstrap", Map.of(
+                "bootstrapCode", BOOTSTRAP_CODE, "newPin", PIN),
+                "Idempotency-Key", UUID.randomUUID().toString()), HttpStatus.OK, "OK");
+        String parentToken = created.at("/data/parentToken").asText();
+        remember(parentToken);
+        String childKey = UUID.randomUUID().toString();
+        Map<String, String> childBody = Map.of("nickname", "小球", "ageBand", "AGE_6");
+
+        jdbcTemplate.execute("""
+                ALTER TABLE daily_assignment ADD CONSTRAINT test_assignment_failure
+                    CHECK (active_from <= issued_at + INTERVAL '2 days')
+                """);
+        try {
+            envelope(post("/api/v1/parent/children", childBody, "Authorization", bearer(parentToken),
+                    "Idempotency-Key", childKey), HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR");
+            assertThat(count("child_profile")).isZero();
+            assertThat(count("daily_assignment")).isZero();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM request_idempotency WHERE scope = 'CHILD_CREATE'", Long.class)).isZero();
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE daily_assignment DROP CONSTRAINT test_assignment_failure");
+        }
+
+        JsonNode retried = envelope(post("/api/v1/parent/children", childBody, "Authorization", bearer(parentToken),
+                "Idempotency-Key", childKey), HttpStatus.OK, "OK");
+        assertThat(retried.at("/data/assignments")).hasSize(7);
+        assertThat(count("child_profile")).isEqualTo(1);
+        assertThat(count("daily_assignment")).isEqualTo(7);
     }
 
     @Test
@@ -228,7 +261,11 @@ class OnboardingFlowTest {
             assertThat(child.get("data").get("dailyMinutes").asInt()).isEqualTo(20);
             assertThat(child.get("data").get("profileVersion").asInt()).isEqualTo(1);
             assertThat(child.get("data").get("timezoneVersion").asInt()).isEqualTo(1);
-            assertThat(child.get("data").get("issuedThrough").isNull()).isTrue();
+            JsonNode assignments = child.at("/data/assignments");
+            assertThat(assignments).hasSize(7);
+            assertThat(child.at("/data/issuedThrough").asText()).isEqualTo(assignments.get(6).path("learningDay").asText());
+            assertThat(assignments.get(6).path("snapshotHash").asText()).matches("[0-9a-f]{64}");
+            assertThat(count("daily_assignment")).isEqualTo(7);
 
             JsonNode sameChild = envelope(post("/api/v1/parent/children", Map.of(
                     "nickname", "小球",
@@ -239,7 +276,9 @@ class OnboardingFlowTest {
                     "Idempotency-Key", childKey),
                     HttpStatus.OK, "OK");
             assertThat(sameChild.get("data").get("childId").asLong()).isEqualTo(childId);
+            assertThat(sameChild.at("/data/assignments")).isEqualTo(assignments);
             assertThat(count("child_profile")).isEqualTo(1L);
+            assertThat(count("daily_assignment")).isEqualTo(7);
 
             envelope(post("/api/v1/parent/children", Map.of(
                     "nickname", "小石",
@@ -259,11 +298,14 @@ class OnboardingFlowTest {
                     HttpStatus.OK, "OK");
             assertThat(defaults.get("data").get("dailyMinutes").asInt()).isEqualTo(15);
             assertThat(defaults.get("data").get("timezoneId").asText()).isEqualTo("Asia/Shanghai");
-            assertThat(defaults.get("data").get("issuedThrough").isNull()).isTrue();
+            assertThat(defaults.at("/data/issuedThrough").isTextual()).isTrue();
+            assertThat(count("daily_assignment")).isEqualTo(14);
             long secondChildId = defaults.get("data").get("childId").asLong();
 
             JsonNode listed = envelope(get("/api/v1/parent/children", parentToken), HttpStatus.OK, "OK");
             assertThat(listed.get("data")).hasSize(2);
+            assertThat(listed.at("/data/0/issuedThrough")).isEqualTo(child.at("/data/issuedThrough"));
+            assertThat(listed.at("/data/0").has("assignments")).isFalse();
 
             JsonNode pairCode = envelope(post("/api/v1/parent/pair-codes", Map.of(
                     "deviceName", "客厅平板",

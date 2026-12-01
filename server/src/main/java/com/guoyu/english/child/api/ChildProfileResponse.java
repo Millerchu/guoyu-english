@@ -1,10 +1,13 @@
 package com.guoyu.english.child.api;
 
+import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
-/**
- * 儿童档案的对外形状。issuedThrough 在 S14 之前保持 null。
- */
+import com.guoyu.english.learning.api.DailyAssignmentResponse;
+
+/** 儿童档案及其任务发行终点。建档时返回初始任务。 */
 @JsonPropertyOrder({
         "childId",
         "nickname",
@@ -15,7 +18,8 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
         "profileVersion",
         "pendingTimezone",
         "pendingTimezoneEffectiveAt",
-        "issuedThrough"
+        "issuedThrough",
+        "assignments"
 })
 public class ChildProfileResponse {
 
@@ -38,6 +42,9 @@ public class ChildProfileResponse {
     private String pendingTimezoneEffectiveAt;
 
     private String issuedThrough;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<DailyAssignmentResponse> assignments;
 
     public Long getChildId() {
         return childId;
@@ -117,5 +124,13 @@ public class ChildProfileResponse {
 
     public void setIssuedThrough(String issuedThrough) {
         this.issuedThrough = issuedThrough;
+    }
+
+    public List<DailyAssignmentResponse> getAssignments() {
+        return assignments;
+    }
+
+    public void setAssignments(List<DailyAssignmentResponse> assignments) {
+        this.assignments = assignments;
     }
 }

@@ -9,16 +9,23 @@
 | GET `/system/health` | 无 | `status`、应用构建 `version` |
 | POST `/parent/bootstrap` | `Idempotency-Key`，正文 `bootstrapCode`、`newPin` | 家庭引导结果和 15 分钟 `parentToken` |
 | POST `/parent/sessions` | 设备令牌，正文 `pin` | 15 分钟家长会话 |
-| GET `/parent/children` | 家长令牌 | 儿童列表 |
-| POST `/parent/children` | 家长令牌、`Idempotency-Key`，正文 `nickname`、`ageBand`、`dailyMinutes`、`timezoneId` | 新建或幂等复用的儿童档案，含 `childId` |
+| GET `/parent/children` | 家长令牌 | 儿童档案列表，`issuedThrough` 为已发行到的最后一个学习日，旧档案首次发行前为 `null` |
+| POST `/parent/children` | 家长令牌、`Idempotency-Key`，正文 `nickname`、`ageBand`、`dailyMinutes`、`timezoneId` | HTTP 200，档案含 `childId`、`issuedThrough` 及建档时发行的 `assignments` |
 | POST `/parent/pair-codes` | 家长令牌，正文 `deviceName`、`childIds` | `pairCode`、`childIds`、`expiresAt`，配对码 5 分钟内可兑换一次 |
 | POST `/devices/pair` | 正文 `pairCode`、UUID `deviceId`、`platform`（`H5` 或 `ANDROID`） | `deviceId`、`deviceToken`、`childIds` |
 | GET `/parent/devices` | 家长令牌 | 设备摘要及绑定儿童 |
 | DELETE `/parent/devices/{deviceId}` | 家长令牌 | 撤销结果，重复撤销返回已撤销 |
 | GET `/lessons/{lessonId}?version=` | 无，查询发布的指定课程版本 | 课程主题、词条、句子、步骤与媒体元数据 |
 | GET `/home/today?childId=` | 设备令牌，须绑定该儿童 | `taskId`、`lessonId`、`lessonVersion`、`learningDay`、`requiredStepIds`、`snapshotHash`、`snapshot`，以及初始 `stepProgress`、`confirmedStars`、`stickerGranted` |
+| GET `/learning/assignments?childId=&from=&days=` | 设备令牌，须绑定该儿童。`from` 默认今日，格式为 `YYYY-MM-DD`。`days` 默认 7，范围为 1–7 | `issuedThrough` 和按学习日升序排列的 `assignments` |
 
-同一儿童在同一上海学习日重复领取返回原任务和快照；已发行的旧三步（听、说、认）快照及 `snapshotHash` 保持不变。S12 起新发行的 `animals-001` 版本 1 任务必做步骤为五步（`step-listen`、`step-speak`、`step-recognize`、`step-read`、`step-game`）。S11 使用 Pull 的进度与奖励投影更新首页。课程图片和音频使用相对存储键，由 H5 同源入口的 `/media/` 提供。资源包清单与校验属于 S15。
+建档在同一事务写入档案、今日起七天的任务和幂等记录。相同键和载荷重试返回当前档案与最初七个学习日的已发行任务。旧档案的建档重试只读已有任务。
+
+任务发行、首页和同步按 `Asia/Shanghai` 计算学习日。首次领取或窗口用尽时，服务端补齐今日起七天。首页在已发行窗口内读取当天任务。批量领取的范围须落在今日至未来第六天内，服务端按需补齐截至请求末日的缺失任务。
+
+`assignments` 每项含 `taskId`、`learningDay`、UTC 时间 `issuedAt`、`activeFrom`、`activeUntil`、`snapshotHash` 和 `snapshot`。生效区间包含起点，排除终点。未来任务可早于 `activeFrom` 发行。同一儿童同一天重复领取返回原快照与哈希。范围无效或设备未绑定该儿童返回 400 `INVALID_ARGUMENT`，无效或已撤销的设备令牌返回 401 `DEVICE_REVOKED`。
+
+已发行的旧三步快照按原步骤完成。S12 起新发行的 `animals-001` 版本 1 任务必做步骤为五步（`step-listen`、`step-speak`、`step-recognize`、`step-read`、`step-game`）。当前 H5 首页通过 `/home/today` 取当天任务，并从 Pull 读取进度和奖励。课程图片和音频通过相对存储键从同源 `/media/` 获取。资源包清单与校验属于 S15。
 
 ## 同步
 

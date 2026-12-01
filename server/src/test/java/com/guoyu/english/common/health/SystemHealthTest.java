@@ -88,13 +88,14 @@ class SystemHealthTest {
                     scripts.add(history.getString("script"));
                     assertThat(history.getBoolean("success")).isTrue();
                 }
-                assertThat(versions).containsExactly("1", "2", "3", "4", "5");
+                assertThat(versions).containsExactly("1", "2", "3", "4", "5", "5.1");
                 assertThat(scripts).containsExactly(
                         "V1__baseline.sql",
                         "V2__course_media.sql",
                         "V3__family_child_device.sql",
                         "V4__sync_ledger.sql",
-                        "V5__daily_assignment.sql");
+                        "V5__daily_assignment.sql",
+                        "V5_1__freeze_assignment_windows.sql");
             }
             try (ResultSet tables = statement.executeQuery(
                     "SELECT table_name FROM information_schema.tables "
