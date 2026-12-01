@@ -1,4 +1,4 @@
-import type { LearningContext, LearningEventType, LearningStepId, OutboxAckResult } from "./types";
+import type { LearningContext, LearningEventType, LearningStepId, MicrophoneSkipReason, OutboxAckResult } from "./types";
 
 export const LOCAL_STORE_NAMES = [
   "progress",
@@ -19,6 +19,7 @@ export interface ProgressRecord {
   readonly stepId: LearningStepId;
   readonly targetId: string | null;
   readonly eventId: string;
+  readonly eventType?: "STEP_SKIPPED";
 }
 
 export interface OutboxRecord {
@@ -30,6 +31,7 @@ export interface OutboxRecord {
   readonly targetId: string | null;
   readonly eventType: LearningEventType;
   readonly context?: LearningContext;
+  readonly reason?: MicrophoneSkipReason;
   readonly status: "PENDING" | OutboxAckResult;
   readonly createdAt: string;
 }
@@ -71,6 +73,7 @@ export interface AckJournalRecord {
   readonly targetId: string | null;
   readonly eventType: LearningEventType;
   readonly context?: LearningContext;
+  readonly reason?: MicrophoneSkipReason;
   readonly createdAt: string;
   readonly ackedAt: string;
 }

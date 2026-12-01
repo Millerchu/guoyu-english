@@ -22,12 +22,6 @@ interface UniInnerAudioContextLike {
   onError(cb: () => void): void;
 }
 
-interface UniAudioHost {
-  readonly uni?: {
-    readonly createInnerAudioContext?: () => UniInnerAudioContextLike;
-  };
-}
-
 /**
  * 音频播放适配层：
  * - 严格按用户点按触发，不自动播放。
@@ -35,13 +29,16 @@ interface UniAudioHost {
  * - 离页或切换条目时立刻停止并释放资源。
  */
 export function createAudioPlayer(): AudioPlayer {
+  // #ifndef APP-PLUS
   if (typeof globalThis.Audio === "function") {
     return createHtmlAudioPlayer();
   }
-  const uniHost = globalThis as unknown as UniAudioHost;
-  if (uniHost.uni && typeof uniHost.uni.createInnerAudioContext === "function") {
-    return createUniAudioPlayer(uniHost.uni.createInnerAudioContext.bind(uniHost.uni));
+  // #endif
+  // #ifndef H5
+  if (typeof uni !== "undefined" && typeof uni.createInnerAudioContext === "function") {
+    return createUniAudioPlayer(() => uni.createInnerAudioContext());
   }
+  // #endif
   return createUnavailableAudioPlayer();
 }
 

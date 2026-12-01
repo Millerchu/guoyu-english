@@ -1,7 +1,7 @@
 import { shanghaiLearningDay } from "../learning/uuid";
 import type { LocalTransaction } from "./local-database";
-import { isLearningStepId, isRecord } from "./record-parse";
-import type { LearningStepId, TaskActivity } from "./types";
+import { isLearningStepId, isMicrophoneSkipReason, isRecord } from "./record-parse";
+import type { TaskActivity, TaskActivityItem } from "./types";
 
 export function pullScope(streamEpoch: string, childId: string | number): string {
   return `s11:${streamEpoch}:${childId}`;
@@ -17,9 +17,9 @@ export async function readTaskActivity(
   const [progress, outbox, estimates, journal, changes] = await Promise.all([
     tx.list("progress"), tx.list("outbox"), tx.list("estimatedStar"), tx.list("ackJournal"), tx.list("pullChange"),
   ]);
-  const items: { stepId: LearningStepId; targetId: string | null }[] = progress
+  const items: TaskActivityItem[] = progress
     .filter((row) => row.progressKey.startsWith(prefix))
-    .map(({ stepId, targetId }) => ({ stepId, targetId }));
+    .map(({ stepId, targetId, eventType }) => ({ stepId, targetId, ...(eventType ? { eventType } : {}) }));
   const taskOutbox = outbox.filter((row) => row.childId === childId
     && row.occurredAt && shanghaiLearningDay(row.occurredAt) === learningDay);
   const pendingIds = new Set(outbox.filter((row) => row.status === "PENDING").map((row) => row.eventId));
@@ -53,6 +53,9 @@ export async function readTaskActivity(
           && resource === `daily_step_progress:${prefix}${value.stepId}`
           && value.completed === true) {
         items.push({ stepId: value.stepId, targetId: null });
+      } else if (typeof value.targetId === "string" && value.learningDay === learningDay
+          && resource === `daily_speak_skip:${prefix}${value.targetId}` && isMicrophoneSkipReason(value.reason)) {
+        items.push({ stepId: "step-speak", targetId: value.targetId, eventType: "STEP_SKIPPED" });
       } else if (typeof value.grantKey === "string" && resource === `star_ledger:${value.grantKey}`) {
         const speakPrefix = `${prefix}SPEAK_STAR:`;
         const readPrefix = `${prefix}READ_STAR:`;

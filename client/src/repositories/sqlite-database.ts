@@ -69,6 +69,10 @@ export async function openSqliteDatabase(executor: SqlExecutor): Promise<LocalDa
     await executor.exec(statement);
   }
   await executor.transaction(async () => {
+    const progressColumns = await executor.query("PRAGMA table_info(progress)");
+    if (!progressColumns.some((column) => column.name === "event_type")) {
+      await executor.exec("ALTER TABLE progress ADD COLUMN event_type TEXT");
+    }
     for (const table of ["outbox", "ack_journal"]) {
       const columns = await executor.query(`PRAGMA table_info(${table})`);
       if (table === "ack_journal" && !columns.some((column) => column.name === "settlement_json")) {
@@ -82,6 +86,9 @@ export async function openSqliteDatabase(executor: SqlExecutor): Promise<LocalDa
       }
       if (!columns.some((column) => column.name === "context")) {
         await executor.exec(`ALTER TABLE ${table} ADD COLUMN context TEXT`);
+      }
+      if (!columns.some((column) => column.name === "reason")) {
+        await executor.exec(`ALTER TABLE ${table} ADD COLUMN reason TEXT`);
       }
     }
   });
@@ -220,9 +227,9 @@ function keyValue(key: LocalKey): SqlScalar {
 function selectOneSql(store: LocalStoreName): string {
   switch (store) {
     case "progress":
-      return "SELECT progress_key, step_id, target_id, event_id FROM progress WHERE progress_key = ?";
+      return "SELECT progress_key, step_id, target_id, event_id, event_type FROM progress WHERE progress_key = ?";
     case "outbox":
-      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context FROM outbox WHERE event_id = ?";
+      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context, reason FROM outbox WHERE event_id = ?";
     case "estimatedStar":
       return "SELECT estimate_key, rule, target_id, event_id, state FROM estimated_star WHERE estimate_key = ?";
     case "pullChange":
@@ -232,7 +239,7 @@ function selectOneSql(store: LocalStoreName): string {
     case "lesson":
       return "SELECT lesson_key, lesson_id, version, steps_json FROM lesson WHERE lesson_key = ?";
     case "ackJournal":
-      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context FROM ack_journal WHERE event_id = ?";
+      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context, reason FROM ack_journal WHERE event_id = ?";
     default: {
       const neverStore: never = store;
       throw new StorageCorruptError(String(neverStore));
@@ -243,9 +250,9 @@ function selectOneSql(store: LocalStoreName): string {
 function selectAllSql(store: LocalStoreName): string {
   switch (store) {
     case "progress":
-      return "SELECT progress_key, step_id, target_id, event_id FROM progress";
+      return "SELECT progress_key, step_id, target_id, event_id, event_type FROM progress";
     case "outbox":
-      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context FROM outbox ORDER BY seq ASC";
+      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context, reason FROM outbox ORDER BY seq ASC";
     case "estimatedStar":
       return "SELECT estimate_key, rule, target_id, event_id, state FROM estimated_star";
     case "pullChange":
@@ -255,7 +262,7 @@ function selectAllSql(store: LocalStoreName): string {
     case "lesson":
       return "SELECT lesson_key, lesson_id, version, steps_json FROM lesson";
     case "ackJournal":
-      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context FROM ack_journal";
+      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context, reason FROM ack_journal";
     default: {
       const neverStore: never = store;
       throw new StorageCorruptError(String(neverStore));
@@ -294,17 +301,18 @@ function insertSql(
     case "progress": {
       const row = parseStoreValue("progress", value);
       return {
-        sql: "INSERT OR REPLACE INTO progress (progress_key, step_id, target_id, event_id) VALUES (?, ?, ?, ?)",
-        params: [row.progressKey, row.stepId, row.targetId, row.eventId],
+        sql: "INSERT OR REPLACE INTO progress (progress_key, step_id, target_id, event_id, event_type) VALUES (?, ?, ?, ?, ?)",
+        params: [row.progressKey, row.stepId, row.targetId, row.eventId, row.eventType ?? null],
       };
     }
     case "outbox": {
       const row = parseStoreValue("outbox", value);
       return {
         sql: `INSERT OR REPLACE INTO outbox
-          (event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [row.eventId, row.seq, row.stepId, row.targetId, row.eventType, row.status, row.createdAt, row.childId ?? null, row.occurredAt ?? null, row.context ?? null],
+          (event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context, reason)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [row.eventId, row.seq, row.stepId, row.targetId, row.eventType, row.status, row.createdAt,
+          row.childId ?? null, row.occurredAt ?? null, row.context ?? null, row.reason ?? null],
       };
     }
     case "estimatedStar": {
@@ -341,9 +349,10 @@ function insertSql(
       const row = parseStoreValue("ackJournal", value);
       return {
         sql: `INSERT OR REPLACE INTO ack_journal
-          (event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [row.eventId, row.result, row.stepId, row.targetId, row.eventType, row.createdAt, row.ackedAt, row.childId ?? null, row.occurredAt ?? null, row.settlementJson ?? null, row.context ?? null],
+          (event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context, reason)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [row.eventId, row.result, row.stepId, row.targetId, row.eventType, row.createdAt, row.ackedAt,
+          row.childId ?? null, row.occurredAt ?? null, row.settlementJson ?? null, row.context ?? null, row.reason ?? null],
       };
     }
     default: {
@@ -361,6 +370,7 @@ function mapRow<K extends LocalStoreName>(store: K, row: SqlRow): LocalRecords[K
         stepId: requiredText(row, "step_id"),
         targetId: nullableText(row, "target_id"),
         eventId: requiredText(row, "event_id"),
+        eventType: row.event_type ?? undefined,
       });
     case "outbox":
       return parseStoreValue(store, {
@@ -374,6 +384,7 @@ function mapRow<K extends LocalStoreName>(store: K, row: SqlRow): LocalRecords[K
         childId: row.child_id,
         occurredAt: row.occurred_at,
         context: row.context,
+        reason: row.reason,
       });
     case "estimatedStar":
       return parseStoreValue(store, {
@@ -412,6 +423,7 @@ function mapRow<K extends LocalStoreName>(store: K, row: SqlRow): LocalRecords[K
         occurredAt: row.occurred_at,
         settlementJson: row.settlement_json,
         context: row.context,
+        reason: row.reason,
         ackedAt: requiredText(row, "acked_at"),
       });
     default: {

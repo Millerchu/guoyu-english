@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.guoyu.english.common.persistence.Timestamps;
 import com.guoyu.english.common.security.Digests;
 import com.guoyu.english.course.application.LessonQueryService;
@@ -301,6 +302,95 @@ class SyncLedgerTest {
         assertThat(countForChild("badge_award", legacyChild)).isEqualTo(1);
     }
 
+    @Test
+    void microphoneSkipsCompleteSpeakWithoutStarsAndAllowOneRecordingReward() throws Exception {
+        long family = db.queryForObject("insert into family_account default values returning id", Long.class);
+        long child = child(family);
+        String first = device(family, child);
+        String second = device(family, child);
+        String epoch = read("/status", first, 200).at("/data/streamEpoch").asText();
+        var today = http.perform(get("/api/v1/home/today?childId=" + child).header("Authorization", first))
+                .andReturn().getResponse();
+        assertThat(today.getStatus()).isEqualTo(200);
+        LocalDate day = LocalDate.parse(json.readTree(today.getContentAsByteArray()).at("/data/learningDay").asText());
+        Instant time = day.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
+        List<String> sentences = db.queryForList(
+                "select sentence_id from lesson_step_sentence where step_id='step-speak' order by sort_order", String.class);
+        assertThat(sentences).hasSize(5);
+        String target = sentences.get(0);
+        PushEvent skip = skipEvent(child, time, target, MicrophoneSkipReason.MIC_PERMISSION_DENIED);
+
+        PushEvent noReason = event(child, time, "STEP_SKIPPED", "step-speak", target, null);
+        PushEvent wrongStep = new PushEvent(UUID.randomUUID().toString(), child, time, "STEP_SKIPPED",
+                "step-read", target, null, MicrophoneSkipReason.MIC_UNAVAILABLE);
+        PushEvent wrongTarget = skipEvent(child, time, "no-such-sentence", MicrophoneSkipReason.MIC_UNAVAILABLE);
+        JsonNode rejected = push(first, epoch, noReason, wrongStep, wrongTarget).at("/data/results");
+        assertThat(rejected).map(ack -> ack.path("code").asText()).containsExactly(
+                "INVALID_ARGUMENT", "INVALID_ARGUMENT", "INVALID_ARGUMENT");
+        ObjectNode invalidReasonBody = (ObjectNode) json.readTree(body(epoch, skip));
+        ((ObjectNode) invalidReasonBody.at("/events/0")).put("reason", 0);
+        assertThat(pushJson(first, invalidReasonBody.toString()).at("/data/results/0/code").asText())
+                .isEqualTo("INVALID_ARGUMENT");
+        assertThat(count("learning_event")).isZero();
+
+        db.execute("alter table sync_change_log add constraint reject_skip check (false) not valid");
+        try {
+            var failed = http.perform(post("/api/v1/sync/push").header("Authorization", first)
+                    .contentType("application/json").content(body(epoch, skip))).andReturn().getResponse();
+            assertThat(failed.getStatus()).isEqualTo(500);
+            assertThat(count("learning_event")).isZero();
+        } finally {
+            db.execute("alter table sync_change_log drop constraint reject_skip");
+        }
+
+        JsonNode accepted = push(first, epoch, skip).at("/data/results/0");
+        assertThat(accepted.path("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(accepted.path("grantOutcomes")).isEmpty();
+        JsonNode duplicate = push(first, epoch, skip).at("/data/results/0");
+        assertThat(duplicate.path("status").asText()).isEqualTo("DUPLICATE");
+        assertThat(duplicate.path("commitCursor")).isEqualTo(accepted.path("commitCursor"));
+        assertThat(duplicate.path("grantOutcomes")).isEmpty();
+        PushEvent changedReason = new PushEvent(skip.eventId(), child, time, skip.eventType(), skip.stepId(), target,
+                null, MicrophoneSkipReason.MIC_UNAVAILABLE);
+        PushEvent changedType = new PushEvent(skip.eventId(), child, time, "STEP_FINISHED", skip.stepId(), target, null);
+        assertThat(push(first, epoch, changedReason, changedType).at("/data/results"))
+                .map(ack -> ack.path("code").asText()).containsExactly("EVENT_ID_REUSED", "EVENT_ID_REUSED");
+
+        String pullPath = "/pull?streamEpoch=" + epoch + "&childId=" + child;
+        JsonNode change = read(pullPath, second, 200).at("/data/changes/0");
+        assertThat(change.path("resource").asText()).isEqualTo("daily_speak_skip:" + child + ":" + day + ":" + target);
+        assertThat(change.at("/value/eventId").asText()).isEqualTo(skip.eventId());
+        assertThat(change.at("/value/reason").asText()).isEqualTo("MIC_PERMISSION_DENIED");
+        assertThat(count("sync_change_log")).isOne();
+        assertThat(status(push(second, epoch, skipEvent(child, time, target, MicrophoneSkipReason.MIC_UNAVAILABLE))))
+                .isEqualTo("ACCEPTED");
+        assertThat(count("daily_step_progress")).isZero();
+
+        for (String sentence : sentences.subList(1, sentences.size())) {
+            assertThat(status(push(second, epoch, skipEvent(child, time, sentence, MicrophoneSkipReason.MIC_UNAVAILABLE))))
+                    .isEqualTo("ACCEPTED");
+        }
+        assertThat(db.queryForList("select step_id from daily_step_progress", String.class)).containsExactly("step-speak");
+        assertThat(count("star_ledger")).isZero();
+
+        push(first, epoch, event(child, time, "step-listen", null), event(child, time, "step-recognize", null));
+        for (String sentence : sentences) {
+            push(first, epoch, event(child, time, "step-read", sentence));
+        }
+        assertThat(count("badge_award")).isZero();
+        push(first, epoch, event(child, time, "GAME_FINISHED", "step-game", "animals-001", "COURSE"));
+        assertThat(count("badge_award")).isOne();
+
+        PushEvent recorded = event(child, time, "step-speak", target);
+        String grantKey = child + ":" + day + ":SPEAK_STAR:" + target;
+        assertThat(push(second, epoch, recorded).at("/data/results/0/grantOutcomes/0/grantKey").asText()).isEqualTo(grantKey);
+        assertThat(status(push(second, epoch, recorded))).isEqualTo("DUPLICATE");
+        assertThat(status(push(first, epoch, event(child, time, "step-speak", target)))).isEqualTo("ACCEPTED");
+        assertThat(db.queryForList("select grant_key from star_ledger where grant_key like '%:SPEAK_STAR:%'", String.class))
+                .containsExactly(grantKey);
+        assertThat(count("badge_award")).isOne();
+    }
+
     private void verifyItemProgress(String token, String epoch, long child, Instant time) throws Exception {
         int before = count("daily_step_progress");
         assertThat(status(push(token, epoch, event(child, time, "step-listen", "unrelated")))).isEqualTo("REJECTED");
@@ -376,6 +466,10 @@ class SyncLedgerTest {
         return new PushEvent(UUID.randomUUID().toString(), child, time, eventType, step, target, context);
     }
 
+    private PushEvent skipEvent(long child, Instant time, String target, MicrophoneSkipReason reason) {
+        return new PushEvent(UUID.randomUUID().toString(), child, time, "STEP_SKIPPED", "step-speak", target, null, reason);
+    }
+
     private String status(JsonNode envelope) {
         return envelope.at("/data/results/0/status").asText();
     }
@@ -386,8 +480,12 @@ class SyncLedgerTest {
     }
 
     private JsonNode push(String token, String epoch, PushEvent... events) throws Exception {
+        return pushJson(token, body(epoch, events));
+    }
+
+    private JsonNode pushJson(String token, String body) throws Exception {
         var response = http.perform(post("/api/v1/sync/push").header("Authorization", token)
-                .contentType("application/json").content(body(epoch, events))).andReturn().getResponse();
+                .contentType("application/json").content(body)).andReturn().getResponse();
         assertThat(response.getStatus()).isEqualTo(200);
         return json.readTree(response.getContentAsByteArray());
     }

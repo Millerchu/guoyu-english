@@ -15,7 +15,9 @@ import { LOCAL_CURSOR_ID, type LocalDatabase, type LocalTransaction } from "./lo
 import { shanghaiLearningDay } from "../learning/uuid";
 import { readTaskActivity } from "./task-activity";
 import {
+  isLearningEventType,
   isLearningStepId,
+  isMicrophoneSkipReason,
   isRecord,
   parseCursor,
   parseLimit,
@@ -34,6 +36,7 @@ import type {
   ConnectedLearningRepository,
   LearningStepId,
   LessonSnapshot,
+  MicrophoneSkipReason,
   OutboxAckResult,
   OutboxEntry,
   SyncChange,
@@ -50,6 +53,7 @@ interface ParsedAction {
   readonly stepId: LearningStepId;
   readonly targetId: string | null;
   readonly context?: LearningContext;
+  readonly reason?: MicrophoneSkipReason;
 }
 
 interface StoredPayload {
@@ -59,6 +63,7 @@ interface StoredPayload {
   readonly targetId: string | null;
   readonly eventType: LearningEventType;
   readonly context?: LearningContext;
+  readonly reason?: MicrophoneSkipReason;
 }
 
 export interface LearningRepositoryOptions {
@@ -91,12 +96,13 @@ export function createLearningRepository(
           const prefix = parsed.childId + ":" + day + ":";
           const progressKey = prefix + progressKeyOf(parsed.stepId, parsed.targetId);
           const priorProgress = await tx.get("progress", progressKey);
-          if (!priorProgress) {
+          if (!priorProgress || (priorProgress.eventType === "STEP_SKIPPED" && parsed.eventType === "STEP_FINISHED")) {
             await tx.put("progress", {
               progressKey,
               stepId: parsed.stepId,
               targetId: parsed.targetId,
               eventId: parsed.eventId,
+              ...(parsed.eventType === "STEP_SKIPPED" ? { eventType: parsed.eventType } : {}),
             });
           }
           const seq = (await maxOutboxSeq(tx)) + 1;
@@ -109,6 +115,7 @@ export function createLearningRepository(
             targetId: parsed.targetId,
             eventType: parsed.eventType,
             ...(parsed.context ? { context: parsed.context } : {}),
+            ...(parsed.reason ? { reason: parsed.reason } : {}),
             status: "PENDING",
             createdAt: now().toISOString(),
           });
@@ -176,6 +183,7 @@ export function createLearningRepository(
             targetId: row.targetId,
             eventType: row.eventType,
             ...(row.context ? { context: row.context } : {}),
+            ...(row.reason ? { reason: row.reason } : {}),
             createdAt: row.createdAt,
             ackedAt: now().toISOString(),
           });
@@ -260,7 +268,7 @@ function parseLearningAction(action: LearningAction): ParsedAction {
     throw new InvalidLearningActionError("步骤无效，没有保存");
   }
   const eventType = action.eventType === undefined ? "STEP_FINISHED" : action.eventType;
-  if (eventType !== "STEP_FINISHED" && eventType !== "GAME_FINISHED") {
+  if (!isLearningEventType(eventType)) {
     throw new InvalidLearningActionError("事件类型无效，没有保存");
   }
   const context = action.context;
@@ -268,12 +276,20 @@ function parseLearningAction(action: LearningAction): ParsedAction {
     throw new InvalidLearningActionError("学习上下文无效，没有保存");
   }
   const targetId = parseOptionalToken(action.targetId, "targetId", 80);
+  const reason = action.reason;
+  if (eventType === "STEP_SKIPPED") {
+    if (stepValue !== "step-speak" || targetId === null || !isMicrophoneSkipReason(reason)) {
+      throw new InvalidLearningActionError("跳过录音记录无效，没有保存");
+    }
+  } else if (reason !== undefined) {
+    throw new InvalidLearningActionError("跳过原因仅用于跳过录音，没有保存");
+  }
   if (stepValue === "step-game") {
     if (eventType !== "GAME_FINISHED" || context !== "COURSE" || targetId === null) {
       throw new InvalidLearningActionError("小游戏记录无效，没有保存");
     }
   } else {
-    if (eventType !== "STEP_FINISHED") {
+    if (eventType === "GAME_FINISHED") {
       throw new InvalidLearningActionError("步骤与事件类型不匹配，没有保存");
     }
     if (stepValue === "step-speak" && targetId === null) {
@@ -296,11 +312,12 @@ function parseLearningAction(action: LearningAction): ParsedAction {
     stepId: stepValue,
     targetId,
     ...(context ? { context } : {}),
+    ...(reason ? { reason } : {}),
   };
 }
 
 function estimatedStarRuleFor(action: ParsedAction): EstimatedStarRule | null {
-  if (action.stepId === "step-speak") {
+  if (action.stepId === "step-speak" && action.eventType === "STEP_FINISHED") {
     return "SPEAK_STAR";
   }
   if (action.stepId === "step-read") {
@@ -322,7 +339,7 @@ function parseAckResult(result: OutboxAckResult): OutboxAckResult {
 function samePayload(record: StoredPayload, action: ParsedAction): boolean {
   return record.childId === action.childId && record.occurredAt === action.occurredAt &&
     record.eventType === action.eventType && record.stepId === action.stepId &&
-    record.targetId === action.targetId && (record.context ?? undefined) === (action.context ?? undefined);
+    record.targetId === action.targetId && record.context === action.context && record.reason === action.reason;
 }
 
 function compatibleAck(saved: OutboxAckResult, incoming: OutboxAckResult): boolean {
@@ -344,6 +361,7 @@ function toOutboxEntry(record: {
   stepId: LearningStepId;
   targetId: string | null;
   context?: LearningContext;
+  reason?: MicrophoneSkipReason;
 }): OutboxEntry {
   const entry: OutboxEntry = {
     eventId: record.eventId,
@@ -352,6 +370,7 @@ function toOutboxEntry(record: {
     eventType: record.eventType,
     stepId: record.stepId,
     ...(record.context ? { context: record.context } : {}),
+    ...(record.reason ? { reason: record.reason } : {}),
   };
   if (record.targetId !== null) {
     return { ...entry, targetId: record.targetId };

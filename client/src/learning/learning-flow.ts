@@ -5,6 +5,7 @@ import type {
   LearningRepository,
   LearningStepId,
   LessonSnapshot,
+  MicrophoneSkipReason,
   OutboxEntry,
   TaskActivity,
 } from "../repositories/types";
@@ -33,6 +34,7 @@ export interface LessonProgressState {
   readonly lessonSnapshot: LessonSnapshot;
   readonly listenCompletedIds: readonly string[];
   readonly speakCompletedIds: readonly string[];
+  readonly speakSkippedIds: readonly string[];
   readonly recognizeCompletedIds: readonly string[];
   readonly readCompletedIds: readonly string[];
   readonly gameCompleted: boolean;
@@ -74,6 +76,7 @@ export function deriveLessonProgress(
 
   const listenSet = new Set<string>();
   const speakSet = new Set<string>();
+  const speakSkipSet = new Set<string>();
   const recognizeSet = new Set<string>();
   const readSet = new Set<string>();
   let listenWholeDone = false;
@@ -96,7 +99,8 @@ export function deriveLessonProgress(
       if (!entry.targetId) {
         speakWholeDone = true;
       } else if (validSentences.has(entry.targetId)) {
-        speakSet.add(entry.targetId);
+        const handled = entry.eventType === "STEP_SKIPPED" ? speakSkipSet : speakSet;
+        handled.add(entry.targetId);
       }
     } else if (entry.stepId === "step-recognize") {
       if (!entry.targetId) {
@@ -120,9 +124,9 @@ export function deriveLessonProgress(
   const listenCompletedIds = listenWholeDone
     ? lesson.lexemes.map((item) => item.lexemeId)
     : lesson.lexemes.map((item) => item.lexemeId).filter((id) => listenSet.has(id));
-  const speakCompletedIds = lesson.sentences
-    .map((item) => item.sentenceId)
-    .filter((id) => speakWholeDone || speakSet.has(id));
+  const sentenceIds = lesson.sentences.map((item) => item.sentenceId);
+  const speakCompletedIds = sentenceIds.filter((id) => speakWholeDone || speakSet.has(id) || speakSkipSet.has(id));
+  const speakSkippedIds = sentenceIds.filter((id) => speakSkipSet.has(id) && !speakSet.has(id));
   const recognizeCompletedIds = recognizeWholeDone
     ? lesson.questions.map((item) => item.questionId)
     : lesson.questions.map((item) => item.questionId).filter((id) => recognizeSet.has(id));
@@ -177,6 +181,7 @@ export function deriveLessonProgress(
     lessonSnapshot,
     listenCompletedIds,
     speakCompletedIds,
+    speakSkippedIds,
     recognizeCompletedIds,
     readCompletedIds,
     gameCompleted: gameDone,
@@ -273,13 +278,20 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
     }
   }
 
-  async function recordItemCompleted(
-    stepId: "step-listen" | "step-speak" | "step-recognize" | "step-read",
+  async function recordItem(
+    stepId: Exclude<LearningStepId, "step-game">,
     targetId: string,
     expectedTaskId?: string,
+    reason?: MicrophoneSkipReason,
   ): Promise<SaveActionOutcome> {
     const current = await loadProgress();
     const occurredAt = now().toISOString();
+    const details = {
+      stepId,
+      targetId,
+      eventType: reason ? "STEP_SKIPPED" : "STEP_FINISHED",
+      ...(reason ? { reason } : {}),
+    } as const;
     if (!current || (expectedTaskId !== undefined && current.task.taskId !== expectedTaskId)
         || (options.getTask && shanghaiLearningDay(occurredAt) !== current.task.learningDay)) {
       return {
@@ -289,27 +301,37 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
           childId: 0,
           occurredAt,
           eventId: createEventId(),
-          stepId,
-          targetId,
+          ...details,
         },
       };
     }
 
     const alreadyDone = current.steps[stepId].completedTargetIds.includes(targetId);
-    if (alreadyDone) {
+    const needsSupplement = !reason && stepId === "step-speak" && current.speakSkippedIds.includes(targetId);
+    if (alreadyDone && !needsSupplement) {
       return { saved: true, progress: current };
     }
 
-    const key = current.task.learningDay + ":" + draftKey(current.task.childId, stepId, targetId);
+    const key = `${current.task.learningDay}:${draftKey(current.task.childId, stepId, targetId)}:${reason ?? details.eventType}`;
     const action: LearningAction = retryDrafts.get(key) ?? {
       childId: current.task.childId,
       occurredAt,
       eventId: createEventId(),
-      eventType: "STEP_FINISHED",
-      stepId,
-      targetId,
+      ...details,
     };
     return persistAction(action, key);
+  }
+
+  function recordItemCompleted(
+    stepId: Exclude<LearningStepId, "step-game">, targetId: string, expectedTaskId?: string,
+  ): Promise<SaveActionOutcome> {
+    return recordItem(stepId, targetId, expectedTaskId);
+  }
+
+  function recordSpeakSkipped(
+    targetId: string, reason: MicrophoneSkipReason, expectedTaskId?: string,
+  ): Promise<SaveActionOutcome> {
+    return recordItem("step-speak", targetId, expectedTaskId, reason);
   }
 
   async function recordCourseGameCompleted(expectedTaskId?: string): Promise<SaveActionOutcome> {
@@ -370,6 +392,7 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
   return {
     loadProgress,
     recordItemCompleted,
+    recordSpeakSkipped,
     recordCourseGameCompleted,
     clearPendingDrafts,
     expectedTargetOrder,

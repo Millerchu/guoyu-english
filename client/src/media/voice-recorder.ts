@@ -45,7 +45,6 @@ export interface VoiceRecorder {
 
 export interface BrowserRecordingHost {
   readonly isSecureContext?: boolean;
-  readonly location?: { readonly protocol?: string; readonly hostname?: string };
   readonly navigator?: {
     readonly mediaDevices?: {
       readonly getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
@@ -59,12 +58,6 @@ interface UniRecorderManagerLike {
   stop(): void;
   onStop(cb: (res: { tempFilePath: string; duration?: number }) => void): void;
   onError(cb: (res: { errMsg?: string }) => void): void;
-}
-
-interface UniRecorderHost {
-  readonly uni?: {
-    readonly getRecorderManager?: () => UniRecorderManagerLike;
-  };
 }
 
 export function failureForCode(code: RecordingFailureCode): RecordingFailure {
@@ -144,15 +137,16 @@ function pickSupportedMimeType(MediaRecorderCtor: typeof MediaRecorder): string 
   return "";
 }
 
-export function createVoiceRecorder(host: BrowserRecordingHost = globalThis as unknown as BrowserRecordingHost): VoiceRecorder {
-  if (typeof host.location !== "undefined" || typeof host.isSecureContext !== "undefined") {
+export function createVoiceRecorder(host?: BrowserRecordingHost): VoiceRecorder {
+  if (host) {
     return createBrowserVoiceRecorder(host);
   }
-  const uniHost = globalThis as unknown as UniRecorderHost;
-  if (uniHost.uni && typeof uniHost.uni.getRecorderManager === "function") {
-    return createUniVoiceRecorder(uniHost.uni.getRecorderManager.bind(uniHost.uni));
+  // #ifndef H5
+  if (typeof uni !== "undefined" && typeof uni.getRecorderManager === "function") {
+    return createUniVoiceRecorder(() => uni.getRecorderManager());
   }
-  return createBrowserVoiceRecorder(host);
+  // #endif
+  return createBrowserVoiceRecorder(globalThis as unknown as BrowserRecordingHost);
 }
 
 function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
@@ -162,7 +156,7 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
   let startedAt = 0;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let maxTimer: ReturnType<typeof setTimeout> | null = null;
-  let cancelled = false;
+  let recordingAttempt = 0;
   let activeCallbacks: RecordingCallbacks | null = null;
   const ownedUrls = new Set<string>();
 
@@ -206,6 +200,29 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
     chunks = [];
   }
 
+  function cancelRecording(): void {
+    recordingAttempt += 1;
+    activeCallbacks = null;
+    releaseRecorder();
+  }
+
+  function failRecording(): void {
+    const callbacks = activeCallbacks;
+    cancelRecording();
+    callbacks?.onError?.(failureForCode("RECORDING_ERROR"));
+  }
+
+  function stopRecording(): void {
+    clearTimers();
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        failRecording();
+      }
+    }
+  }
+
   return {
     checkCapability(): RecordingCapability {
       return inspectBrowserRecordingCapability(host);
@@ -218,9 +235,8 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
         return;
       }
 
-      cancelled = true;
+      const attempt = ++recordingAttempt;
       releaseRecorder();
-      cancelled = false;
       activeCallbacks = callbacks;
 
       const getUserMedia = host.navigator?.mediaDevices?.getUserMedia;
@@ -234,13 +250,14 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
       try {
         acquired = await getUserMedia.call(host.navigator!.mediaDevices, { audio: true });
       } catch (error) {
-        if (!cancelled) {
+        if (attempt === recordingAttempt) {
+          activeCallbacks = null;
           callbacks.onError?.(mapGetUserMediaError(error));
         }
         return;
       }
 
-      if (cancelled) {
+      if (attempt !== recordingAttempt) {
         for (const track of acquired.getTracks()) {
           track.stop();
         }
@@ -256,8 +273,7 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
           ? new MediaRecorderCtor(acquired, { mimeType })
           : new MediaRecorderCtor(acquired);
       } catch {
-        releaseStream();
-        callbacks.onError?.(failureForCode("RECORDING_ERROR"));
+        failRecording();
         return;
       }
 
@@ -265,39 +281,36 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
       startedAt = Date.now();
 
       mediaRecorder.ondataavailable = (event: BlobEvent) => {
-        if (event.data && event.data.size > 0) {
+        if (attempt === recordingAttempt && event.data && event.data.size > 0) {
           chunks.push(event.data);
         }
       };
 
       mediaRecorder.onerror = () => {
-        clearTimers();
-        releaseStream();
-        recorder = null;
-        if (!cancelled) {
-          activeCallbacks?.onError?.(failureForCode("RECORDING_ERROR"));
+        if (attempt === recordingAttempt) {
+          failRecording();
         }
       };
 
       mediaRecorder.onstop = () => {
+        if (attempt !== recordingAttempt) {
+          return;
+        }
         clearTimers();
         releaseStream();
         recorder = null;
-        if (cancelled) {
-          chunks = [];
-          return;
-        }
+        activeCallbacks = null;
         const elapsedMs = Math.min(MAX_RECORDING_MS, Math.max(0, Date.now() - startedAt));
         const finalMime = mediaRecorder.mimeType || mimeType || "audio/webm";
         const blob = new Blob(chunks, { type: finalMime });
         chunks = [];
         if (blob.size === 0) {
-          activeCallbacks?.onError?.(failureForCode("RECORDING_ERROR"));
+          callbacks.onError?.(failureForCode("RECORDING_ERROR"));
           return;
         }
         const url = URL.createObjectURL(blob);
         ownedUrls.add(url);
-        activeCallbacks?.onComplete?.({
+        callbacks.onComplete?.({
           url,
           durationMs: elapsedMs,
           mimeType: finalMime,
@@ -307,8 +320,7 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
       try {
         mediaRecorder.start(250);
       } catch {
-        releaseRecorder();
-        callbacks.onError?.(failureForCode("RECORDING_ERROR"));
+        failRecording();
         return;
       }
 
@@ -318,35 +330,14 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
         activeCallbacks?.onTick?.(elapsed);
       }, 100);
 
-      maxTimer = setTimeout(() => {
-        if (recorder && recorder.state !== "inactive") {
-          recorder.stop();
-        }
-      }, MAX_RECORDING_MS);
+      maxTimer = setTimeout(stopRecording, MAX_RECORDING_MS);
     },
 
-    stop(): void {
-      clearTimers();
-      if (recorder && recorder.state !== "inactive") {
-        try {
-          recorder.stop();
-        } catch {
-          releaseStream();
-          activeCallbacks?.onError?.(failureForCode("RECORDING_ERROR"));
-        }
-      }
-    },
-
-    cancel(): void {
-      cancelled = true;
-      activeCallbacks = null;
-      releaseRecorder();
-    },
+    stop: stopRecording,
+    cancel: cancelRecording,
 
     dispose(): void {
-      cancelled = true;
-      activeCallbacks = null;
-      releaseRecorder();
+      cancelRecording();
       if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
         for (const url of ownedUrls) {
           URL.revokeObjectURL(url);

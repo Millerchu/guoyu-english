@@ -26,11 +26,13 @@ import { shanghaiLearningDay } from "../src/learning/uuid.ts";
 import {
   ANDROID_AUDIO_DEVICE_VERIFIED,
   MAX_RECORDING_MS,
+  createVoiceRecorder,
   inspectBrowserRecordingCapability,
   mapGetUserMediaError,
 } from "../src/media/voice-recorder.ts";
 import { createLearningRepository } from "../src/repositories/learning-repository.ts";
 import { openIndexedDbDatabase } from "../src/repositories/indexeddb-database.ts";
+import { pullScope } from "../src/repositories/task-activity.ts";
 import { buildPreparedAnimalsTask, clearS10Fixture } from "../src/testing/s10-fixture.ts";
 
 function createMemoryStorage(): KeyValueStorage {
@@ -236,6 +238,52 @@ describe("S10 动物课共享契约与学习流", () => {
     }
   });
 
+  test("另一台设备的跳过进度可续学，补录保留完成进度且只预估一颗星", async () => {
+    const dbName = `guoyu-s13-${randomUUID()}`;
+    const fixedDate = new Date("2026-12-02T02:00:00.000Z");
+    const task = { ...buildPreparedAnimalsTask({ childId: 42, now: fixedDate }), streamEpoch: "epoch-13" };
+    const sentences = ANIMALS_LESSON_V1.sentences.map((item) => item.sentenceId);
+    const [remoteSentence, ...localSentences] = sentences;
+    const db = await openIndexedDbDatabase({ databaseName: dbName });
+    try {
+      const repository = createLearningRepository(db, { now: () => fixedDate });
+      const flow = createLearningFlowController({ repository, getTask: () => task, now: () => fixedDate });
+      await repository.savePullPage([{
+        seq: 1,
+        resource: `daily_speak_skip:${task.childId}:${task.learningDay}:${remoteSentence}`,
+        operation: "UPSERT",
+        value: { targetId: remoteSentence, learningDay: task.learningDay, reason: "MIC_UNAVAILABLE" },
+      }], "1", pullScope(task.streamEpoch, task.childId));
+      assert.deepEqual((await flow.loadProgress())?.speakSkippedIds, [remoteSentence]);
+
+      db.armWriteFault(2);
+      const failed = await flow.recordSpeakSkipped(localSentences[0], "MIC_PERMISSION_DENIED");
+      assert.equal(failed.saved, false);
+      assert.deepEqual((await flow.loadProgress())?.speakCompletedIds, [remoteSentence]);
+      for (const sentenceId of localSentences) {
+        assert.equal((await flow.recordSpeakSkipped(sentenceId, "MIC_PERMISSION_DENIED")).saved, true);
+      }
+      const afterSkip = await flow.loadProgress();
+      assert.equal(afterSkip?.steps["step-speak"].completed, true);
+      assert.deepEqual(afterSkip?.speakSkippedIds, sentences);
+      assert.equal(afterSkip?.estimatedStars, 0);
+      assert.equal((await repository.listOutbox(10))[0]?.eventId, failed.retryAction.eventId);
+
+      await flow.recordSpeakSkipped(remoteSentence, "MIC_UNAVAILABLE");
+      assert.equal((await repository.listOutbox(10)).length, localSentences.length);
+      await flow.recordItemCompleted("step-speak", remoteSentence);
+      await flow.recordItemCompleted("step-speak", remoteSentence);
+      const afterSupplement = await flow.loadProgress();
+      assert.deepEqual(afterSupplement?.speakCompletedIds, sentences);
+      assert.deepEqual(afterSupplement?.speakSkippedIds, localSentences);
+      assert.equal(afterSupplement?.estimatedStars, 1);
+      assert.equal((await repository.listOutbox(10)).filter((entry) => entry.eventType === "STEP_FINISHED").length, 1);
+    } finally {
+      await db.close();
+      await deleteIndexedDb(dbName);
+    }
+  });
+
   test("录音能力检测覆盖非安全上下文、缺少 API、权限拒绝与 30 秒限制", () => {
     assert.equal(MAX_RECORDING_MS, 30_000);
     assert.equal(ANDROID_AUDIO_DEVICE_VERIFIED, false);
@@ -258,6 +306,34 @@ describe("S10 动物课共享契约与学习流", () => {
     const noMicError = new Error("No mic");
     noMicError.name = "NotFoundError";
     assert.equal(mapGetUserMediaError(noMicError).code, "NO_MICROPHONE");
+  });
+
+  test("取消录音请求后，迟到的麦克风流被释放且不影响重试", async () => {
+    let receiveFirstStream: (stream: MediaStream) => void = () => assert.fail("麦克风尚未请求");
+    let microphoneRequests = 0;
+    let tracksStopped = 0;
+    const recorder = createVoiceRecorder({
+      isSecureContext: true,
+      navigator: { mediaDevices: { getUserMedia: () => {
+        microphoneRequests += 1;
+        if (microphoneRequests === 1) {
+          return new Promise((resolve) => { receiveFirstStream = resolve; });
+        }
+        return Promise.reject(new DOMException("无麦克风", "NotFoundError"));
+      } } },
+      MediaRecorder: class {
+        constructor() { assert.fail("过期的录音请求不应创建录音器"); }
+      } as unknown as typeof MediaRecorder,
+    });
+    const failures: string[] = [];
+    const first = recorder.start({ onError: () => assert.fail("已取消的录音不应回调") });
+    recorder.cancel();
+    await recorder.start({ onError: (failure) => failures.push(failure.code) });
+    receiveFirstStream({ getTracks: () => [{ stop: () => { tracksStopped += 1; } }] } as unknown as MediaStream);
+    await first;
+    recorder.dispose();
+    assert.deepEqual(failures, ["NO_MICROPHONE"]);
+    assert.equal(tracksStopped, 1);
   });
 
   test("生产首页不写死儿童身份、不调用测试初始化，认一认不含红色失败文案且选项不写中英文", () => {

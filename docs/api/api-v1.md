@@ -30,7 +30,9 @@
 | POST `/sync/push` | `schemaVersion: 2`、`streamEpoch`、`events`，最多 100 条且 UTF-8 正文不超过 256 KiB | `streamEpoch`、逐条 `results` |
 | GET `/sync/pull` | `childId`、`streamEpoch`、`cursor`（首次用 `0`）、`limit`（1–500，服务端单页最多 20 条） | `streamEpoch`、`changes`、字符串 `nextCursor`、`hasMore` |
 
-事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType`（`STEP_FINISHED` 或 `GAME_FINISHED`）、`stepId`，可选 `targetId` 与 `context`。听、说、认、读使用 `STEP_FINISHED`（其中跟我说与读一句必填 `sentenceId`，听与认分别传 `lexemeId` 和 `questionId`）；课程小游戏使用 `eventType: "GAME_FINISHED"`、`stepId: "step-game"`、`targetId: "animals-001"`、`context: "COURSE"`（缺省或 `FREE` 的 `GAME_FINISHED` 将被拒绝）。重试保持原事件 ID、儿童、时间、类型、上下文和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
+事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType`（`STEP_FINISHED`、`STEP_SKIPPED` 或 `GAME_FINISHED`）、`stepId`，以及按事件类型填写的 `targetId`、`context`、`reason`。听、说、认、读使用 `STEP_FINISHED`（其中跟我说与读一句的 `targetId` 必填 `sentenceId`，听与认分别传 `lexemeId` 和 `questionId`）。课程小游戏使用 `GAME_FINISHED`，填写 `stepId` 为 `step-game`、`targetId` 为 `animals-001`、`context` 为 `COURSE`，缺省或 `FREE` 的 `GAME_FINISHED` 将被拒绝。重试保持原事件 ID、儿童、时间、类型、上下文和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
+
+`STEP_SKIPPED` 仅用于 `step-speak`。`targetId` 必须是本课句子 ID，`reason` 必须是 `MIC_PERMISSION_DENIED` 或 `MIC_UNAVAILABLE`，`context` 可缺省或填 `COURSE`。违反这组条件的事件逐条以 `INVALID_ARGUMENT` 拒绝。客户端在录音不可用且当前句示范自然结束后提供显式跳过。该句计入必做进度，`ACCEPTED` 和 `DUPLICATE` 的 `grantOutcomes` 均为空数组。补录另写 `STEP_FINISHED`，同一儿童、学习日、句子最多确认一颗 `SPEAK_STAR`。重复提交同一个跳过事件时，修改事件类型或原因会被拒绝。
 
 每条 ACK 返回 `eventId` 和 `status`。状态为 `ACCEPTED` 或 `DUPLICATE` 时，返回 `streamEpoch`、字符串 `commitCursor` 和 `grantOutcomes`。状态为 `REJECTED` 时，返回 `code`，客户端保留被拒记录及其原因。相同事件 ID 携带不同载荷时以 `EVENT_ID_REUSED` 拒绝。事件、奖励和变更日志按单条事务提交，一个批次可以部分成功。每日贴纸 `CHECKIN_STICKER` 按当日 `daily_assignment.required_step_ids` 全部完成后触发（旧三步任务仍按三步完成，新五步任务需五步全部完成）。
 
@@ -41,6 +43,7 @@ Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`�
 | `reward_summary:{childId}` | `streamEpoch`、`settlementCursor`、累计 `confirmedStars`、接收窗口内的 `grants`。首页累计确认星加上该快照尚未覆盖的本机预估星 |
 | `star_ledger:{grantKey}` | `grantKey`、`delta`。跟读键 `{childId}:{learningDay}:SPEAK_STAR:{sentenceId}`，读一句键 `{childId}:{learningDay}:READ_STAR:{sentenceId}`，课程小游戏键 `{childId}:{learningDay}:COURSE_GAME_STAR:{lessonId}` |
 | `daily_step_progress:{childId}:{learningDay}:{stepId}` | `learningDay`、`stepId`、`completed`，回显已完成的步骤 |
+| `daily_speak_skip:{childId}:{learningDay}:{sentenceId}` | `eventId`、`learningDay`、`targetId`、`reason`，回显跳过的句子。同一句存在 `SPEAK_STAR` 时回显已跟读 |
 | `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
 
 ## 错误与重试

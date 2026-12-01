@@ -80,7 +80,9 @@ public class SyncController {
                     continue;
                 }
                 PushEvent event = json.readerFor(PushEvent.class)
-                        .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(node);
+                        .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+                                DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
+                        .readValue(node);
                 results.add(service.accept(device, batch.streamEpoch(), event));
             } catch (JsonProcessingException ex) {
                 results.add(SyncService.reject(node.get("eventId").asText(), "INVALID_ARGUMENT"));

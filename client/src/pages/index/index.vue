@@ -40,6 +40,13 @@
           <text class="home-action">{{ childLabels[selectedChildIndex] }} · 切换</text>
         </picker>
         <PrimaryCandyButton
+          v-if="store.progress?.steps['step-speak'].completed && store.progress.speakSkippedIds.length"
+          label="补录跟读"
+          variant="soft"
+          test-id="home-speak-supplement"
+          @click="openSpeakSupplement"
+        />
+        <PrimaryCandyButton
           v-if="store.progress"
           class="home-sync-action"
           label="同步学习记录"
@@ -57,7 +64,7 @@
 import { computed } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
-import { STEP_TITLES } from "../../learning/animals-lesson";
+import { STEP_ROUTES, STEP_TITLES } from "../../learning/animals-lesson";
 import { useConnectionStore } from "../../stores/connection";
 import { useLearningStore } from "../../stores/learning";
 
@@ -156,6 +163,10 @@ async function onStart(): Promise<void> {
 
 function syncHome(): void {
   void connection.sync();
+}
+
+function openSpeakSupplement(): void {
+  uni.navigateTo({ url: STEP_ROUTES["step-speak"] });
 }
 
 function onSelectChild(event: { detail: { value: string | number } }): void {
@@ -331,6 +342,7 @@ function onSelectChild(event: { detail: { value: string | number } }): void {
   width: 100%;
   flex-direction: column;
   align-items: center;
+  gap: 8px;
   margin-top: 10px;
 }
 

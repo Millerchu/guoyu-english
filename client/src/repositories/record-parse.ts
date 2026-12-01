@@ -11,7 +11,7 @@ import type {
   PullChangeRecord,
   PullCursorRecord,
 } from "./local-database";
-import type { LearningContext, LearningEventType, LearningStepId, OutboxAckResult } from "./types";
+import type { LearningContext, LearningEventType, LearningStepId, MicrophoneSkipReason, OutboxAckResult } from "./types";
 
 const STEP_IDS: readonly LearningStepId[] = [
   "step-listen",
@@ -21,7 +21,7 @@ const STEP_IDS: readonly LearningStepId[] = [
   "step-game",
 ];
 
-const EVENT_TYPES: readonly LearningEventType[] = ["STEP_FINISHED", "GAME_FINISHED"];
+const EVENT_TYPES: readonly LearningEventType[] = ["STEP_FINISHED", "STEP_SKIPPED", "GAME_FINISHED"];
 
 const STAR_RULES: readonly EstimatedStarRule[] = [
   "SPEAK_STAR",
@@ -81,6 +81,10 @@ export function isLearningEventType(value: unknown): value is LearningEventType 
   return typeof value === "string" && EVENT_TYPES.some((item) => item === value);
 }
 
+export function isMicrophoneSkipReason(value: unknown): value is MicrophoneSkipReason {
+  return value === "MIC_PERMISSION_DENIED" || value === "MIC_UNAVAILABLE";
+}
+
 function isStarRule(value: unknown): value is EstimatedStarRule {
   return typeof value === "string" && STAR_RULES.some((item) => item === value);
 }
@@ -92,6 +96,17 @@ function readOptionalContext(source: Record<string, unknown>, store: string): Le
   }
   if (value === "COURSE") {
     return value;
+  }
+  throw new StorageCorruptError(store);
+}
+
+function readSkipReason(source: Record<string, unknown>, store: string): MicrophoneSkipReason | undefined {
+  if (source.eventType === "STEP_SKIPPED") {
+    if (source.stepId === "step-speak" && typeof source.targetId === "string" && isMicrophoneSkipReason(source.reason)) {
+      return source.reason;
+    }
+  } else if (source.reason == null) {
+    return undefined;
   }
   throw new StorageCorruptError(store);
 }
@@ -184,7 +199,14 @@ export function parseProgressRecord(value: unknown): ProgressRecord {
   if (!matchesScopedKey(progressKey, progressKeyOf(stepId, targetId))) {
     throw new StorageCorruptError("progress");
   }
-  return { progressKey, stepId, targetId, eventId };
+  const eventType = source.eventType;
+  if (eventType === undefined) {
+    return { progressKey, stepId, targetId, eventId };
+  }
+  if (eventType !== "STEP_SKIPPED" || stepId !== "step-speak" || targetId === null) {
+    throw new StorageCorruptError("progress");
+  }
+  return { progressKey, stepId, targetId, eventId, eventType };
 }
 
 function actionContext(source: Record<string, unknown>, store: string) {
@@ -208,9 +230,11 @@ export function parseOutboxRecord(value: unknown): OutboxRecord {
     throw new StorageCorruptError("outbox");
   }
   const context = readOptionalContext(source, "outbox");
+  const reason = readSkipReason(source, "outbox");
   return {
     ...actionContext(source, "outbox"),
     ...(context ? { context } : {}),
+    ...(reason ? { reason } : {}),
     eventId: readToken(source, "eventId", "outbox", 80),
     seq: readPositiveInt(source, "seq", "outbox"),
     stepId: readStepId(source, "outbox"),
@@ -308,9 +332,11 @@ export function parseAckJournalRecord(value: unknown): AckJournalRecord {
     throw new StorageCorruptError("ackJournal");
   }
   const context = readOptionalContext(source, "ackJournal");
+  const reason = readSkipReason(source, "ackJournal");
   return {
     ...actionContext(source, "ackJournal"),
     ...(context ? { context } : {}),
+    ...(reason ? { reason } : {}),
     settlementJson: typeof source.settlementJson === "string" ? source.settlementJson : undefined,
     eventId: readToken(source, "eventId", "ackJournal", 80),
     result,

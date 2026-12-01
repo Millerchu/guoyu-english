@@ -105,6 +105,8 @@ H5 能否显示这些 SVG 留到 S10。若到时不能显示，再把同一图�
 `requiredStepIds`、`stepProgress`、`confirmedStars`、`stickerGranted`、
 `snapshotHash` 和 `snapshot`。快照冻结动物课版本 1 的内容、题目顺序、时区和规则版本。
 S12 起新发行的任务冻结五个必做步骤（`step-listen`、`step-speak`、`step-recognize`、`step-read`、`step-game`），并开放 `READ_STAR`、`COURSE_GAME_STAR`（`GAME_FINISHED` + `context=COURSE`）以及按快照 `required_step_ids` 判定每日 `CHECKIN_STICKER`；已发行的旧三步快照及原哈希保持不变。
+
+S13 的 `STEP_SKIPPED` 计入跟读句子进度，跳过原因随 `daily_speak_skip` 变更写入同一事务。跳过不发 `SPEAK_STAR`，首次成功补录仍使用原有的跟读奖励键。服务端沿用 V4 同步账本和 V5 任务快照。
 `stepProgress` 以步骤 ID 为键，S08 返回 0，`confirmedStars` 返回 0，
 `stickerGranted` 返回 false。S11 首页通过 Pull 读取已确认的进度和奖励投影，接口字段见 [API v1](../docs/api/api-v1.md)。
 
