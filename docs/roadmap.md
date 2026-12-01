@@ -42,7 +42,7 @@
 | S09 | 本地状态与 outbox | 已合并 | [#9](https://github.com/Millerchu/guoyu-english/pull/9) | cursor-agent | 2026-10-31 |
 | S10 | 听、说、认、完成页 | 已合并 | | | 2026-11-30 |
 | S11 | 端云联调 | 已合并 | [#11](https://github.com/Millerchu/guoyu-english/pull/11) | Codex | 2026-11-30 |
-| S12 | 读一句页面和一局课程小游戏 | 可开始 | | | |
+| S12 | 读一句页面和一局课程小游戏 | 进行中 | | Antigravity | |
 | S13 | 麦克风失败时跳过 | 可开始 | | | |
 | S14 | 冻结未来七天任务 | 可开始 | | | |
 | S15 | 资源包校验 | 可开始 | | | |

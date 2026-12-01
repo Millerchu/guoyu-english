@@ -24,14 +24,17 @@ public class DailyRewards {
     public void apply(long child, LocalDate day, UUID id, String step, String target, String epoch, LocalDate since) {
         String prefix = child + ":" + day + ":";
         if ("step-speak".equals(step)) {
-            String key = prefix + "SPEAK_STAR:" + target;
-            if (mapper.star(child, key, day, id) > 0) {
-                log(child, "star_ledger:" + key, json.createObjectNode().put("grantKey", key).put("delta", 1));
-                mapper.rewardSummary(child, epoch, since);
-            }
-            if (!mapper.allSentencesDone(child, day)) {
+            grantStar(child, day, id, prefix + "SPEAK_STAR:" + target, epoch, since);
+            if (!mapper.allSentencesDone(child, day, step)) {
                 return;
             }
+        } else if ("step-read".equals(step)) {
+            grantStar(child, day, id, prefix + "READ_STAR:" + target, epoch, since);
+            if (!mapper.allSentencesDone(child, day, step)) {
+                return;
+            }
+        } else if ("step-game".equals(step)) {
+            grantStar(child, day, id, prefix + "COURSE_GAME_STAR:" + target, epoch, since);
         } else if (target != null && mapper.completedTargets(child, day, step) < ANIMALS_ACTIVITY_ITEMS) {
             return;
         }
@@ -44,6 +47,13 @@ public class DailyRewards {
             mapper.sticker(child, day);
             log(child, "daily_checkin:" + child + ":" + day,
                     json.createObjectNode().put("learningDay", day.toString()).put("sticker", "CHECKIN_STICKER"));
+        }
+    }
+
+    private void grantStar(long child, LocalDate day, UUID id, String key, String epoch, LocalDate since) {
+        if (mapper.star(child, key, day, id) > 0) {
+            log(child, "star_ledger:" + key, json.createObjectNode().put("grantKey", key).put("delta", 1));
+            mapper.rewardSummary(child, epoch, since);
         }
     }
 

@@ -78,11 +78,10 @@ export function toPushEvent(entry: OutboxEntry): SyncPushEvent {
     eventId: entry.eventId,
     childId: entry.childId,
     occurredAt: entry.occurredAt,
-    eventType: "STEP_FINISHED",
+    eventType: entry.eventType,
     stepId: entry.stepId,
+    ...(entry.targetId !== undefined ? { targetId: entry.targetId } : {}),
+    ...(entry.context !== undefined ? { context: entry.context } : {}),
   };
-  if (entry.targetId !== undefined) {
-    return { ...event, targetId: entry.targetId };
-  }
   return event;
 }

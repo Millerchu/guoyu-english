@@ -1,11 +1,13 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { learningRepository } from "../repositories/platform";
+import type { LearningStepId } from "../repositories/types";
 import { readCurrentDayTask } from "../learning/device-session";
 import {
   createLearningFlowController,
   nextRouteAfterStep,
   nextRouteForProgress,
+  nextStepAfter as resolveNextStepAfter,
   type LessonProgressState,
   type SaveActionOutcome,
 } from "../learning/learning-flow";
@@ -42,7 +44,7 @@ export const useLearningStore = defineStore("learning", () => {
   }
 
   async function saveItem(
-    stepId: "step-listen" | "step-speak" | "step-recognize",
+    stepId: "step-listen" | "step-speak" | "step-recognize" | "step-read",
     targetId: string,
   ): Promise<SaveActionOutcome> {
     savingTargetId.value = targetId;
@@ -60,15 +62,39 @@ export const useLearningStore = defineStore("learning", () => {
     }
   }
 
+  async function saveCourseGame(): Promise<SaveActionOutcome> {
+    const targetId = progress.value?.lesson.lessonId ?? "animals-001";
+    savingTargetId.value = targetId;
+    saveErrorMessage.value = null;
+    try {
+      const outcome = await controller.recordCourseGameCompleted(progress.value?.task.taskId ?? "");
+      if (outcome.saved) {
+        progress.value = outcome.progress;
+      } else {
+        saveErrorMessage.value = outcome.message;
+      }
+      return outcome;
+    } finally {
+      savingTargetId.value = null;
+    }
+  }
+
   function clearSaveError(): void {
     saveErrorMessage.value = null;
   }
 
-  function routeAfter(stepId: "step-listen" | "step-speak" | "step-recognize"): string {
+  function routeAfter(stepId: LearningStepId): string {
     if (!progress.value) {
       return "/pages/index/index";
     }
     return nextRouteAfterStep(progress.value, stepId);
+  }
+
+  function nextStepAfter(stepId: LearningStepId): LearningStepId | null {
+    if (!progress.value) {
+      return null;
+    }
+    return resolveNextStepAfter(progress.value, stepId);
   }
 
   return {
@@ -81,7 +107,9 @@ export const useLearningStore = defineStore("learning", () => {
     nextRoute,
     refresh,
     saveItem,
+    saveCourseGame,
     clearSaveError,
     routeAfter,
+    nextStepAfter,
   };
 });

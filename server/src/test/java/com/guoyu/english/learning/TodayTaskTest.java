@@ -1,6 +1,8 @@
 package com.guoyu.english.learning;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -8,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,34 +25,43 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.guoyu.english.auth.domain.TimeSource;
 import com.guoyu.english.auth.infrastructure.SecretGenerator;
+import com.guoyu.english.common.persistence.Timestamps;
 import com.guoyu.english.common.security.Digests;
+import com.guoyu.english.course.application.LessonQueryService;
+import com.guoyu.english.course.dto.LessonDetail;
+import com.guoyu.english.learning.domain.DailyAssignmentSnapshot;
+import com.guoyu.english.learning.infrastructure.DailyAssignmentMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 
 /** 使用 PostgreSQL 和真实 HTTP 验收领取、冻结及设备权限。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
 class TodayTaskTest {
 
     private static final String TODAY = "/api/v1/home/today?childId=";
 
     private static final String CHILD_TIMEZONE = "America/Los_Angeles";
 
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16");
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     @Autowired
     private TestRestTemplate restTemplate;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private LessonQueryService lessonQueryService;
+
+    @Autowired
+    private DailyAssignmentMapper assignmentMapper;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @MockitoBean
     private TimeSource timeSource;
@@ -58,9 +70,18 @@ class TodayTaskTest {
 
     @DynamicPropertySource
     static void registerDataSource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        String local = System.getenv("S07_TEST_DATABASE");
+        if (local == null) {
+            registry.add("spring.datasource.url", () -> "jdbc:tc:postgresql:16:///today");
+            registry.add("spring.datasource.driver-class-name",
+                    () -> "org.testcontainers.jdbc.ContainerDatabaseDriver");
+        } else {
+            String schema = "s08_" + UUID.randomUUID().toString().replace("-", "");
+            registry.add("spring.flyway.schemas", () -> schema);
+            registry.add("spring.datasource.url", () -> local + "?currentSchema=" + schema);
+            registry.add("spring.datasource.username", () -> System.getenv("S07_TEST_USER"));
+            registry.add("spring.datasource.password", () -> System.getenv("S07_TEST_PASSWORD"));
+        }
     }
 
     @BeforeEach
@@ -87,10 +108,10 @@ class TodayTaskTest {
         assertThat(first.path("lessonVersion").asInt()).isEqualTo(1);
         assertThat(first.path("learningDay").asText()).isEqualTo("2026-11-05");
         assertThat(first.path("requiredStepIds")).map(JsonNode::asText)
-                .containsExactly("step-listen", "step-speak", "step-recognize");
+                .containsExactly("step-listen", "step-speak", "step-recognize", "step-read", "step-game");
         JsonNode progress = first.path("stepProgress");
-        assertThat(progress.size()).isEqualTo(3);
-        for (String stepId : List.of("step-listen", "step-speak", "step-recognize")) {
+        assertThat(progress.size()).isEqualTo(5);
+        for (String stepId : List.of("step-listen", "step-speak", "step-recognize", "step-read", "step-game")) {
             assertThat(progress.path(stepId).asInt(-1)).isZero();
         }
         assertThat(first.path("confirmedStars").asInt(-1)).isZero();
@@ -98,11 +119,21 @@ class TodayTaskTest {
         assertThat(first.path("stickerGranted").booleanValue()).isFalse();
         JsonNode snapshot = first.path("snapshot");
         assertThat(snapshot.path("timezoneId").asText()).isEqualTo("Asia/Shanghai");
+        assertThat(snapshot.path("completionRuleVersion").asInt()).isEqualTo(2);
+        assertThat(snapshot.path("rewardRuleVersion").asInt()).isEqualTo(2);
         JsonNode questions = snapshot.at("/lesson/steps/2/questions");
         assertThat(questions).map(question -> question.path("questionId").asText())
                 .containsExactly("q-cat", "q-dog", "q-rabbit", "q-bird", "q-fish");
         assertThat(questions.get(1).path("options")).map(option -> option.path("lexemeId").asText())
                 .containsExactly("lexeme-dog", "lexeme-rabbit", "lexeme-bird");
+        assertThat(snapshot.at("/lesson/steps/3/stepId").asText()).isEqualTo("step-read");
+        assertThat(snapshot.at("/lesson/steps/3/required").asBoolean()).isTrue();
+        JsonNode gameStep = snapshot.at("/lesson/steps/4");
+        assertThat(gameStep.path("stepId").asText()).isEqualTo("step-game");
+        assertThat(gameStep.path("stepType").asText()).isEqualTo("GAME");
+        assertThat(gameStep.path("required").asBoolean()).isTrue();
+        assertThat(gameStep.path("lexemeIds")).map(JsonNode::asText)
+                .containsExactly("lexeme-cat", "lexeme-dog", "lexeme-rabbit", "lexeme-bird", "lexeme-fish");
         assertThat(assignmentCount(child)).isEqualTo(1);
 
         String persistedSnapshot = jdbcTemplate.queryForObject("""
@@ -124,6 +155,55 @@ class TodayTaskTest {
         } finally {
             jdbcTemplate.update("UPDATE course_theme SET name_zh = ? WHERE theme_id = ?", "动物", "theme-animals");
         }
+    }
+
+    @Test
+    void existingThreeStepSnapshotRemainsUnchangedAndKeepsOriginalHash() throws Exception {
+        long child = createChild();
+        String token = bindDevice(child);
+        LocalDate legacyDay = LocalDate.of(2026, 11, 5);
+        LessonDetail legacyLesson = lessonQueryService.getLesson("animals-001", 1);
+        DailyAssignmentSnapshot legacySnapshot = new DailyAssignmentSnapshot(
+                legacyDay,
+                SHANGHAI.getId(),
+                1,
+                1,
+                1,
+                List.of("step-listen", "step-speak", "step-recognize"),
+                legacyLesson);
+        String legacyTaskId = "task-" + child + "-20261105";
+        assignmentMapper.insert(
+                legacyTaskId,
+                child,
+                legacyDay,
+                legacyDay.atStartOfDay(SHANGHAI).toOffsetDateTime(),
+                legacyDay.plusDays(1).atStartOfDay(SHANGHAI).toOffsetDateTime(),
+                Timestamps.offset(Instant.parse("2026-11-05T01:00:00Z")),
+                objectMapper.writeValueAsString(legacySnapshot));
+        String originalHash = jdbcTemplate.queryForObject(
+                "SELECT snapshot_hash FROM daily_assignment WHERE task_id = ?",
+                String.class,
+                legacyTaskId);
+
+        JsonNode legacyResponse = data(today(child, token));
+        assertThat(legacyResponse.path("taskId").asText()).isEqualTo(legacyTaskId);
+        assertThat(legacyResponse.path("snapshotHash").asText()).isEqualTo(originalHash);
+        assertThat(legacyResponse.path("requiredStepIds")).map(JsonNode::asText)
+                .containsExactly("step-listen", "step-speak", "step-recognize");
+        assertThat(legacyResponse.path("stepProgress").size()).isEqualTo(3);
+        assertThat(legacyResponse.at("/snapshot/completionRuleVersion").asInt()).isEqualTo(1);
+        assertThat(legacyResponse.at("/snapshot/lesson/steps").size()).isEqualTo(4);
+        assertThat(legacyResponse.at("/snapshot/lesson/steps/3/required").asBoolean()).isFalse();
+
+        given(timeSource.now()).willReturn(Instant.parse("2026-11-05T16:00:00Z"));
+        JsonNode nextDay = data(today(child, token));
+        assertThat(nextDay.path("learningDay").asText()).isEqualTo("2026-11-06");
+        assertThat(nextDay.path("requiredStepIds")).map(JsonNode::asText)
+                .containsExactly("step-listen", "step-speak", "step-recognize", "step-read", "step-game");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT snapshot_hash FROM daily_assignment WHERE task_id = ?",
+                String.class,
+                legacyTaskId)).isEqualTo(originalHash);
     }
 
     @Test

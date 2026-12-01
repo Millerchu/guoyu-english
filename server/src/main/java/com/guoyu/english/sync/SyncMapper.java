@@ -48,9 +48,14 @@ public interface SyncMapper {
 
     @Select("""
             SELECT EXISTS(SELECT 1 FROM lesson_step_sentence WHERE lesson_id='animals-001'
-              AND lesson_version=1 AND step_id='step-speak' AND sentence_id=#{target})
+              AND lesson_version=1 AND step_id=#{step} AND sentence_id=#{target})
             """)
-    boolean speakTarget(String target);
+    boolean sentenceTarget(String step, String target);
+
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM lesson WHERE lesson_id=#{target} AND version=1)
+            """)
+    boolean gameTarget(String target);
 
     @Select("""
             SELECT CASE #{step}
@@ -70,11 +75,11 @@ public interface SyncMapper {
 
     @Select("""
             SELECT NOT EXISTS (SELECT 1 FROM lesson_step_sentence s WHERE s.lesson_id='animals-001'
-              AND s.lesson_version=1 AND s.step_id='step-speak'
+              AND s.lesson_version=1 AND s.step_id=#{step}
               AND NOT EXISTS (SELECT 1 FROM learning_event e WHERE e.child_id=#{child} AND e.learning_day=#{day}
                 AND e.step_id=s.step_id AND e.target_id=s.sentence_id))
             """)
-    boolean allSentencesDone(long child, LocalDate day);
+    boolean allSentencesDone(long child, LocalDate day, String step);
 
     @Insert("INSERT INTO daily_step_progress VALUES (#{child},#{day},#{step}) ON CONFLICT DO NOTHING")
     int progress(long child, LocalDate day, String step);
@@ -86,9 +91,33 @@ public interface SyncMapper {
     int star(long child, String key, LocalDate day, UUID id);
 
     @Insert("""
-            INSERT INTO daily_checkin SELECT #{child},#{day} WHERE
-              (SELECT count(*) FROM daily_step_progress WHERE child_id=#{child} AND learning_day=#{day}
-               AND step_id IN ('step-listen','step-speak','step-recognize'))=3 ON CONFLICT DO NOTHING
+            INSERT INTO daily_checkin
+            SELECT #{child}, #{day}
+            WHERE EXISTS (
+                SELECT 1
+                FROM (
+                    SELECT coalesce(
+                        (SELECT da.required_step_ids
+                           FROM daily_assignment da
+                          WHERE da.child_id = #{child}
+                            AND da.learning_day = #{day}),
+                        '["step-listen","step-speak","step-recognize"]'::jsonb
+                    ) AS req_steps
+                ) t
+                WHERE jsonb_array_length(t.req_steps) > 0
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM jsonb_array_elements_text(t.req_steps) AS req(step_id)
+                      WHERE NOT EXISTS (
+                          SELECT 1
+                          FROM daily_step_progress p
+                          WHERE p.child_id = #{child}
+                            AND p.learning_day = #{day}
+                            AND p.step_id = req.step_id
+                      )
+                  )
+            )
+            ON CONFLICT DO NOTHING
             """)
     int checkin(long child, LocalDate day);
 

@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +22,9 @@ import com.guoyu.english.common.api.ApiCode;
 import com.guoyu.english.common.api.ApiException;
 import com.guoyu.english.common.persistence.Timestamps;
 import com.guoyu.english.course.application.LessonQueryService;
+import com.guoyu.english.course.domain.StepType;
 import com.guoyu.english.course.dto.LessonDetail;
+import com.guoyu.english.course.dto.LessonLexemeView;
 import com.guoyu.english.course.dto.LessonStepView;
 import com.guoyu.english.learning.api.TodayTaskResponse;
 import com.guoyu.english.learning.domain.DailyAssignmentSnapshot;
@@ -38,11 +41,15 @@ public class TodayTaskService {
 
     private static final int LESSON_VERSION = 1;
 
-    private static final int COMPLETION_RULE_VERSION = 1;
+    private static final int COMPLETION_RULE_VERSION = 2;
 
-    private static final int REWARD_RULE_VERSION = 1;
+    private static final int REWARD_RULE_VERSION = 2;
 
-    private static final List<String> REQUIRED_STEPS = List.of("step-listen", "step-speak", "step-recognize");
+    private static final List<String> SEEDED_STEPS = List.of(
+            "step-listen", "step-speak", "step-recognize", "step-read");
+
+    private static final List<String> REQUIRED_STEPS = List.of(
+            "step-listen", "step-speak", "step-recognize", "step-read", "step-game");
 
     private final DeviceAuthenticator deviceAuthenticator;
 
@@ -89,16 +96,33 @@ public class TodayTaskService {
 
     private void issue(long childId, LocalDate learningDay, int timezoneVersion, Instant now) {
         LessonDetail lesson = lessonQueryService.getLesson(LESSON_ID, LESSON_VERSION);
-        List<String> requiredSteps = lesson.getSteps().stream()
-                .filter(LessonStepView::isRequired)
+        List<String> seededStepIds = lesson.getSteps().stream()
                 .map(LessonStepView::getStepId)
                 .toList();
-        if (!REQUIRED_STEPS.equals(requiredSteps)) {
-            throw new IllegalStateException("动物课的必做步骤与今日任务约定不一致");
+        if (!SEEDED_STEPS.equals(seededStepIds)
+                || lesson.getLexemes() == null
+                || lesson.getLexemes().isEmpty()) {
+            throw new IllegalStateException("动物课的步骤与今日任务约定不一致");
         }
 
+        List<LessonStepView> snapshotSteps = new ArrayList<>(lesson.getSteps());
+        for (LessonStepView step : snapshotSteps) {
+            if ("step-read".equals(step.getStepId())) {
+                step.setRequired(true);
+            }
+        }
+        LessonStepView gameStep = new LessonStepView();
+        gameStep.setStepId("step-game");
+        gameStep.setStepType(StepType.GAME.name());
+        gameStep.setRequired(true);
+        gameStep.setLexemeIds(lesson.getLexemes().stream()
+                .map(LessonLexemeView::getLexemeId)
+                .toList());
+        snapshotSteps.add(gameStep);
+        lesson.setSteps(snapshotSteps);
+
         DailyAssignmentSnapshot snapshot = new DailyAssignmentSnapshot(learningDay, LEARNING_ZONE.getId(),
-                timezoneVersion, COMPLETION_RULE_VERSION, REWARD_RULE_VERSION, requiredSteps, lesson);
+                timezoneVersion, COMPLETION_RULE_VERSION, REWARD_RULE_VERSION, REQUIRED_STEPS, lesson);
         String taskId = "task-" + childId + "-" + learningDay.format(DateTimeFormatter.BASIC_ISO_DATE);
         assignmentMapper.insert(taskId, childId, learningDay,
                 learningDay.atStartOfDay(LEARNING_ZONE).toOffsetDateTime(),

@@ -25,7 +25,10 @@ import com.guoyu.english.reward.DailyRewards;
 @Service
 public class SyncService {
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
-    private static final Set<String> STEPS = Set.of("step-listen", "step-speak", "step-recognize");
+    private static final Set<String> STEP_FINISHED_STEPS = Set.of(
+            "step-listen", "step-speak", "step-recognize", "step-read");
+    private static final String STEP_GAME = "step-game";
+    private static final String CONTEXT_COURSE = "COURSE";
     private final SyncMapper mapper;
     private final DailyRewards rewards;
     private final TimeSource clock;
@@ -66,9 +69,7 @@ public class SyncService {
         } catch (IllegalArgumentException ex) {
             return reject(rawId, "INVALID_ARGUMENT");
         }
-        if (event.childId() == null || event.occurredAt() == null || event.stepId() == null
-                || !"STEP_FINISHED".equals(event.eventType()) || !STEPS.contains(event.stepId())
-                || (event.targetId() != null && !event.targetId().matches("[A-Za-z0-9._:-]{1,80}"))) {
+        if (!isValidEventShape(event)) {
             return reject(rawId, "INVALID_ARGUMENT");
         }
         long child = event.childId();
@@ -79,8 +80,7 @@ public class SyncService {
             }
             return reject(rawId, "INVALID_ARGUMENT");
         }
-        String hash = Digests.sha256Hex(device.getDeviceId() + "|" + child + "|" + event.occurredAt()
-                + "|" + event.stepId() + "|" + (event.targetId() == null ? "" : event.targetId()));
+        String hash = requestHash(device, event);
         String existing = mapper.hash(id);
         if (existing != null) {
             return duplicate(event, epoch, id, hash, existing);
@@ -93,11 +93,7 @@ public class SyncService {
         if (occurred.isAfter(now.plus(Duration.ofMinutes(5)))) {
             return reject(rawId, "TIME_REVIEW_REQUIRED");
         }
-        if ("step-speak".equals(event.stepId()) && !mapper.speakTarget(event.targetId())) {
-            return reject(rawId, "INVALID_ARGUMENT");
-        }
-        if (!"step-speak".equals(event.stepId()) && event.targetId() != null
-                && !mapper.activityTarget(event.stepId(), event.targetId())) {
+        if (!isValidTarget(event)) {
             return reject(rawId, "INVALID_ARGUMENT");
         }
         LocalDate day = occurred.atZone(SHANGHAI).toLocalDate();
@@ -141,14 +137,63 @@ public class SyncService {
                 : reject(event.eventId(), "EVENT_ID_REUSED");
     }
 
-    private static EventAck confirmed(PushEvent event, String epoch, long cursor, String status) {
-        List<GrantOutcome> outcomes = List.of();
-        if ("step-speak".equals(event.stepId())) {
-            String key = event.childId() + ":" + event.occurredAt().atZone(SHANGHAI).toLocalDate()
-                    + ":SPEAK_STAR:" + event.targetId();
-            outcomes = List.of(new GrantOutcome(key, "CONFIRMED", 1));
+    private static boolean isValidEventShape(PushEvent event) {
+        if (event.childId() == null || event.occurredAt() == null
+                || event.stepId() == null || event.eventType() == null) {
+            return false;
         }
-        return new EventAck(event.eventId(), status, null, epoch, Long.toString(cursor), outcomes);
+        if (event.targetId() != null && !event.targetId().matches("[A-Za-z0-9._:-]{1,80}")) {
+            return false;
+        }
+        if ("STEP_FINISHED".equals(event.eventType())) {
+            return STEP_FINISHED_STEPS.contains(event.stepId())
+                    && (event.context() == null || CONTEXT_COURSE.equals(event.context()));
+        }
+        if ("GAME_FINISHED".equals(event.eventType())) {
+            return STEP_GAME.equals(event.stepId()) && CONTEXT_COURSE.equals(event.context());
+        }
+        return false;
+    }
+
+    private static String requestHash(DevicePrincipal device, PushEvent event) {
+        String base = device.getDeviceId() + "|" + event.childId() + "|" + event.occurredAt()
+                + "|" + event.stepId() + "|" + (event.targetId() == null ? "" : event.targetId());
+        if ("STEP_FINISHED".equals(event.eventType()) && event.context() == null) {
+            return Digests.sha256Hex(base);
+        }
+        return Digests.sha256Hex(base + "|" + event.eventType() + "|"
+                + (event.context() == null ? "" : event.context()));
+    }
+
+    private boolean isValidTarget(PushEvent event) {
+        String stepId = event.stepId();
+        String targetId = event.targetId();
+        if ("step-speak".equals(stepId) || "step-read".equals(stepId)) {
+            return targetId != null && mapper.sentenceTarget(stepId, targetId);
+        }
+        if (STEP_GAME.equals(stepId)) {
+            return targetId != null && mapper.gameTarget(targetId);
+        }
+        return targetId == null || mapper.activityTarget(stepId, targetId);
+    }
+
+    private static EventAck confirmed(PushEvent event, String epoch, long cursor, String status) {
+        return new EventAck(event.eventId(), status, null, epoch, Long.toString(cursor), grantOutcomes(event));
+    }
+
+    private static List<GrantOutcome> grantOutcomes(PushEvent event) {
+        LocalDate day = event.occurredAt().atZone(SHANGHAI).toLocalDate();
+        String prefix = event.childId() + ":" + day + ":";
+        if ("step-speak".equals(event.stepId())) {
+            return List.of(new GrantOutcome(prefix + "SPEAK_STAR:" + event.targetId(), "CONFIRMED", 1));
+        }
+        if ("step-read".equals(event.stepId())) {
+            return List.of(new GrantOutcome(prefix + "READ_STAR:" + event.targetId(), "CONFIRMED", 1));
+        }
+        if (STEP_GAME.equals(event.stepId()) && CONTEXT_COURSE.equals(event.context())) {
+            return List.of(new GrantOutcome(prefix + "COURSE_GAME_STAR:" + event.targetId(), "CONFIRMED", 1));
+        }
+        return List.of();
     }
 
     static EventAck reject(String id, String reason) {

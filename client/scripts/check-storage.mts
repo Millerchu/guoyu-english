@@ -15,6 +15,7 @@ import {
   SyncRejectedError,
 } from "../src/api/errors.ts";
 import { retryAfterDelayMs } from "../src/api/sync-transport.ts";
+import { encodeSyncPushRequest } from "../src/api/sync-json.ts";
 import { createSyncHttpTransport } from "../src/api/sync-transport.ts";
 import type { FetchLike, FetchResponse, SyncTransport } from "../src/api/sync-transport.ts";
 import type { SyncPushRequest } from "../src/api/sync-types.ts";
@@ -44,7 +45,7 @@ import { pullScope } from "../src/repositories/task-activity.ts";
 import type { ConnectedLearningRepository, LearningRepository, SyncChange } from "../src/repositories/types.ts";
 import { backoffDelayMs } from "../src/sync/backoff.ts";
 import { SyncBusyError, SyncRetryError } from "../src/sync/errors.ts";
-import { splitSyncPushRequests, syncPushRequestBytes } from "../src/sync/push-batch.ts";
+import { splitSyncPushRequests, syncPushRequestBytes, toPushEvent } from "../src/sync/push-batch.ts";
 import { createSyncRunner } from "../src/sync/sync-runner.ts";
 import { createNodeSqliteExecutor } from "./node-sqlite-executor.mts";
 
@@ -272,10 +273,49 @@ for (const kind of ["indexeddb", "sqlite", "android"] as const) {
         );
       });
     });
+
+    test("课程小游戏 GAME_FINISHED 与 context=COURSE 落盘并在重开后保留", async () => {
+      await withKind(kind, async (session) => {
+        await assert.rejects(
+          () => session.repository.saveLearningAction({
+            ...actionContext,
+            eventId: fixtureId(31),
+            stepId: "step-game",
+            targetId: "animals-001",
+          }),
+          (error: unknown) => error instanceof Error && error.message.includes("没有保存") && !error.message.includes("已保存"),
+        );
+        await assert.rejects(
+          () => session.repository.saveLearningAction({
+            ...actionContext,
+            eventId: fixtureId(32),
+            eventType: "STEP_FINISHED",
+            stepId: "step-read",
+          }),
+          (error: unknown) => error instanceof Error && error.message.includes("没有保存") && !error.message.includes("已保存"),
+        );
+        await session.repository.saveLearningAction({
+          ...actionContext,
+          eventId: fixtureId(33),
+          eventType: "GAME_FINISHED",
+          stepId: "step-game",
+          targetId: "animals-001",
+          context: "COURSE",
+        });
+        await session.reopen();
+        const listed = await session.repository.listOutbox(5);
+        assert.equal(listed.length, 1);
+        assert.equal(listed[0]?.eventId, fixtureId(33));
+        assert.equal(listed[0]?.eventType, "GAME_FINISHED");
+        assert.equal(listed[0]?.stepId, "step-game");
+        assert.equal(listed[0]?.targetId, "animals-001");
+        assert.equal(listed[0]?.context, "COURSE");
+      });
+    });
   });
 }
 
-test("相同 eventId 不改载荷，听和读不预估星星，确认不删预估", async () => {
+test("相同 eventId 不改载荷，听和认不预估星星，说、读、玩按规则预估且确认不删预估", async () => {
   const db = await openSqliteDatabase(createNodeSqliteExecutor());
   try {
     let ticks = 0;
@@ -283,27 +323,47 @@ test("相同 eventId 不改载荷，听和读不预估星星，确认不删预�
       now: () => new Date(Date.UTC(2026, 9, 31, 0, 0, ticks++)),
     });
     await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(3), stepId: "step-listen" });
+    await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(13), stepId: "step-recognize" });
     await assert.rejects(
       () => repository.saveLearningAction({ ...actionContext, eventId: fixtureId(3), stepId: "step-recognize" }),
       EventIdReusedError,
     );
     const listed = await repository.listOutbox(10);
-    assert.equal(listed.length, 1);
+    assert.equal(listed.length, 2);
     assert.equal(listed[0]?.eventId, fixtureId(3));
     assert.equal(listed[0]?.stepId, "step-listen");
     const createdAt = (await db.transaction("readonly", (tx) => tx.list("outbox")))[0]?.createdAt;
     await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(3), stepId: "step-listen" });
     const afterRetry = await db.transaction("readonly", (tx) => tx.list("outbox"));
-    assert.equal(afterRetry.length, 1);
+    assert.equal(afterRetry.length, 2);
     assert.equal(afterRetry[0]?.createdAt, createdAt);
     assert.equal(afterRetry[0]?.eventId, fixtureId(3));
 
     await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(4), stepId: "step-speak", targetId: "sent-i-see-a-cat" });
     await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(5), stepId: "step-speak", targetId: "sent-i-see-a-cat" });
     await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(6), stepId: "step-read", targetId: "sent-i-see-a-dog" });
+    await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(16), stepId: "step-read", targetId: "sent-i-see-a-dog" });
+    await repository.saveLearningAction({
+      ...actionContext,
+      eventId: fixtureId(17),
+      eventType: "GAME_FINISHED",
+      stepId: "step-game",
+      targetId: "animals-001",
+      context: "COURSE",
+    });
+    await repository.saveLearningAction({
+      ...actionContext,
+      eventId: fixtureId(18),
+      eventType: "GAME_FINISHED",
+      stepId: "step-game",
+      targetId: "animals-001",
+      context: "COURSE",
+    });
     const stars = await db.transaction("readonly", (tx) => tx.list("estimatedStar"));
-    assert.equal(stars.length, 1);
-    assert.equal(stars[0]?.eventId, fixtureId(4));
+    assert.equal(stars.length, 3);
+    assert.equal(stars.find((item) => item.rule === "SPEAK_STAR")?.eventId, fixtureId(4));
+    assert.equal(stars.find((item) => item.rule === "READ_STAR")?.eventId, fixtureId(6));
+    assert.equal(stars.find((item) => item.rule === "COURSE_GAME_STAR")?.eventId, fixtureId(17));
 
     await assert.rejects(
       () => repository.saveLearningAction({ ...actionContext, eventId: fixtureId(7), stepId: "step-speak" }),
@@ -315,7 +375,7 @@ test("相同 eventId 不改载荷，听和读不预估星星，确认不删预�
     const pending = (await repository.listOutbox(10)).map((entry) => entry.eventId);
     assert.deepEqual(pending.includes(fixtureId(4)), false);
     assert.equal(pending.includes(fixtureId(5)), true);
-    assert.equal((await db.transaction("readonly", (tx) => tx.list("estimatedStar"))).length, 1);
+    assert.equal((await db.transaction("readonly", (tx) => tx.list("estimatedStar"))).length, 3);
     await repository.ackOutbox(fixtureId(4), "DUPLICATE");
     const journal = await db.transaction("readonly", (tx) => tx.get("ackJournal", fixtureId(4)));
     assert.equal(journal?.eventId, fixtureId(4));
@@ -689,6 +749,74 @@ test("拆批保持 eventId，退避不超过 5 分钟", () => {
   assert.equal(retryAfterDelayMs("12"), 12_000);
   assert.equal(retryAfterDelayMs("soon"), null);
   assert.equal(bindSql("VALUES (?, ?)", ["o'brien", null]), "VALUES ('o''brien', NULL)");
+
+  const gamePush = toPushEvent({
+    ...actionContext,
+    eventId: fixtureId(99),
+    eventType: "GAME_FINISHED",
+    stepId: "step-game",
+    targetId: "animals-001",
+    context: "COURSE",
+  });
+  const encodedGame = JSON.parse(encodeSyncPushRequest({
+    schemaVersion: 2,
+    streamEpoch: "epoch-1",
+    events: [gamePush],
+  })) as { events: { eventType: string; context?: string; stepId: string; targetId?: string }[] };
+  assert.equal(encodedGame.events[0]?.eventType, "GAME_FINISHED");
+  assert.equal(encodedGame.events[0]?.context, "COURSE");
+  assert.equal(encodedGame.events[0]?.stepId, "step-game");
+  assert.equal(encodedGame.events[0]?.targetId, "animals-001");
+});
+
+test("readTaskActivity 正确识别 READ_STAR 与 COURSE_GAME_STAR 的 Pull 投影", async () => {
+  const db = await openSqliteDatabase(createNodeSqliteExecutor());
+  try {
+    const repository = repositoryFor(db);
+    const { childId } = actionContext;
+    const day = "2026-10-31";
+    const epoch = "epoch-1";
+    const scope = pullScope(epoch, childId);
+    const readGrant = `${childId}:${day}:READ_STAR:sent-i-see-a-cat`;
+    const gameGrant = `${childId}:${day}:COURSE_GAME_STAR:animals-001`;
+    await repository.saveLearningAction({
+      ...actionContext,
+      eventId: fixtureId(201),
+      stepId: "step-read",
+      targetId: "sent-i-see-a-cat",
+    });
+    await repository.saveLearningAction({
+      ...actionContext,
+      eventId: fixtureId(202),
+      eventType: "GAME_FINISHED",
+      stepId: "step-game",
+      targetId: "animals-001",
+      context: "COURSE",
+    });
+    assert.equal((await repository.readTaskActivity(childId, day, epoch)).estimatedStars, 2);
+
+    await repository.savePullPage([
+      { seq: 1, operation: "UPSERT", resource: `star_ledger:${readGrant}`, value: { grantKey: readGrant, delta: 1 } },
+      { seq: 2, operation: "UPSERT", resource: `star_ledger:${gameGrant}`, value: { grantKey: gameGrant, delta: 1 } },
+      { seq: 3, operation: "UPSERT", resource: `daily_step_progress:${childId}:${day}:step-game`,
+        value: { stepId: "step-game", learningDay: day, completed: true } },
+      { seq: 4, operation: "UPSERT", resource: `reward_summary:${childId}`,
+        value: {
+          streamEpoch: epoch,
+          settlementCursor: 4,
+          confirmedStars: 2,
+          grants: [{ grantKey: readGrant, delta: 1 }, { grantKey: gameGrant, delta: 1 }],
+        } },
+    ], "4", scope);
+
+    const activity = await repository.readTaskActivity(childId, day, epoch);
+    assert.equal(activity.confirmedStars, 2);
+    assert.equal(activity.estimatedStars, 0);
+    assert.ok(activity.items.some((item) => item.stepId === "step-read" && item.targetId === "sent-i-see-a-cat"));
+    assert.ok(activity.items.some((item) => item.stepId === "step-game" && item.targetId === "animals-001"));
+  } finally {
+    await db.close();
+  }
 });
 
 test("有 plus.sqlite 时不退回 IndexedDB，且标明没有真机验证", async () => {

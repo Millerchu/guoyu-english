@@ -187,6 +187,80 @@ export const ANIMALS_LESSON_V1: AnimalsLessonContent = {
   questions: QUESTION_LIST,
 };
 
+export const FULL_COURSE_REQUIRED_STEP_IDS: readonly LearningStepId[] = [
+  "step-listen",
+  "step-speak",
+  "step-recognize",
+  "step-read",
+  "step-game",
+];
+
+export interface ReadWordToken {
+  readonly key: string;
+  readonly displayText: string;
+  readonly audioKey: string;
+  readonly lexemeId?: string;
+  readonly isKeyword: boolean;
+}
+
+const READ_WORD_LEXEME_ALIAS: Readonly<Record<string, string>> = {
+  cat: "lexeme-cat",
+  dog: "lexeme-dog",
+  rabbit: "lexeme-rabbit",
+  rabbits: "lexeme-rabbit",
+  bird: "lexeme-bird",
+  birds: "lexeme-bird",
+  fish: "lexeme-fish",
+};
+
+export function tokenizeSentenceForRead(sentence: AnimalSentence): readonly ReadWordToken[] {
+  const parts = sentence.textEn.trim().split(/\s+/).filter((part) => part.length > 0);
+  return parts.map((part, index) => {
+    const normalized = part.toLowerCase().replace(/^[^a-z']+|[^a-z']+$/g, "");
+    const lexemeId = READ_WORD_LEXEME_ALIAS[normalized];
+    const lexeme = lexemeId ? getLexemeById(lexemeId) : null;
+    return {
+      key: `${sentence.sentenceId}:${index}:${part}`,
+      displayText: part,
+      audioKey: lexeme ? lexeme.audioKey : sentence.audioKey,
+      ...(lexeme ? { lexemeId: lexeme.lexemeId, isKeyword: true } : { isKeyword: false }),
+    };
+  });
+}
+
+export const COURSE_GAME_WORD_ORDER: readonly string[] = [
+  "lexeme-rabbit",
+  "lexeme-cat",
+  "lexeme-fish",
+  "lexeme-dog",
+  "lexeme-bird",
+];
+
+export interface CourseGameBoard {
+  readonly images: readonly AnimalLexeme[];
+  readonly words: readonly AnimalLexeme[];
+}
+
+export function buildCourseGameBoard(lesson: AnimalsLessonContent): CourseGameBoard {
+  const byId = new Map(lesson.lexemes.map((item) => [item.lexemeId, item]));
+  const words: AnimalLexeme[] = [];
+  for (const id of COURSE_GAME_WORD_ORDER) {
+    const found = byId.get(id);
+    if (found) {
+      words.push(found);
+    }
+  }
+  for (const item of lesson.lexemes) {
+    if (!words.some((w) => w.lexemeId === item.lexemeId)) {
+      words.push(item);
+    }
+  }
+  return {
+    images: lesson.lexemes,
+    words,
+  };
+}
+
 export function findAnimalsLessonContent(lessonId: string, version: number): AnimalsLessonContent | null {
   if (lessonId === ANIMALS_LESSON_V1.lessonId && version === ANIMALS_LESSON_V1.version) {
     return ANIMALS_LESSON_V1;
@@ -215,6 +289,7 @@ export const STEP_TITLES: Readonly<Record<LearningStepId, string>> = {
   "step-speak": "跟我说",
   "step-recognize": "认一认",
   "step-read": "读一句",
+  "step-game": "小游戏",
 };
 
 export const STEP_ROUTES: Readonly<Record<LearningStepId, string>> = {
@@ -222,6 +297,7 @@ export const STEP_ROUTES: Readonly<Record<LearningStepId, string>> = {
   "step-speak": "/pages/learn/speak",
   "step-recognize": "/pages/learn/recognize",
   "step-read": "/pages/learn/read",
+  "step-game": "/pages/learn/game",
 };
 
 export const COMPLETE_ROUTE = "/pages/learn/complete";

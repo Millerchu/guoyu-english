@@ -7,14 +7,21 @@ export type LearningStepId =
   | "step-listen"
   | "step-speak"
   | "step-recognize"
-  | "step-read";
+  | "step-read"
+  | "step-game";
+
+export type LearningEventType = "STEP_FINISHED" | "GAME_FINISHED";
+
+export type LearningContext = "COURSE";
 
 export interface LearningAction {
   readonly childId: number;
   readonly occurredAt: string;
   readonly eventId: string;
+  readonly eventType?: LearningEventType;
   readonly stepId: LearningStepId;
   readonly targetId?: string;
+  readonly context?: LearningContext;
 }
 
 export interface EventSettlement {
@@ -33,9 +40,10 @@ export interface OutboxEntry {
   readonly childId: number;
   readonly occurredAt: string;
   readonly eventId: string;
-  readonly eventType: "STEP_FINISHED";
+  readonly eventType: LearningEventType;
   readonly stepId: LearningStepId;
   readonly targetId?: string;
+  readonly context?: LearningContext;
 }
 
 /**

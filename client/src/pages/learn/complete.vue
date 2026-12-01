@@ -32,7 +32,7 @@
       </view>
       <text class="complete-kicker">{{ store.progress.lesson.themeNameZh }} · {{ store.progress.lesson.themeNameEn }}</text>
       <text class="complete-title" data-testid="complete-title">今日学习完成啦</text>
-      <text class="complete-desc">已完成今天动物课的听、说、认三步！</text>
+      <text class="complete-desc">{{ completionDescription }}</text>
 
       <view class="summary-list" data-testid="complete-summary-list">
         <view v-for="step in stepSummary" :key="step.stepId" class="summary-row is-done">
@@ -67,26 +67,29 @@ import { useLearningStore } from "../../stores/learning";
 const store = useLearningStore();
 const connection = useConnectionStore();
 
+const completionDescription = computed(() => {
+  const count = store.progress?.task.requiredStepIds.length ?? 0;
+  if (count >= 5) {
+    return "已完成今天动物课的听、说、认、读、玩五步！";
+  }
+  return "已完成今天动物课的听、说、认三步！";
+});
+
 const stepSummary = computed(() => {
   const state = store.progress;
   if (!state) {
     return [];
   }
-  return state.task.requiredStepIds
-    .filter(
-      (stepId): stepId is "step-listen" | "step-speak" | "step-recognize" =>
-        stepId === "step-listen" || stepId === "step-speak" || stepId === "step-recognize",
-    )
-    .map((stepId) => {
-      const summary = state.steps[stepId];
-      return {
-        stepId,
-        title: STEP_TITLES[stepId],
-        done: summary.completedTargetIds.length,
-        total: summary.totalItems,
-        completed: summary.completed,
-      };
-    });
+  return state.task.requiredStepIds.map((stepId) => {
+    const summary = state.steps[stepId];
+    return {
+      stepId,
+      title: STEP_TITLES[stepId],
+      done: summary.completedTargetIds.length,
+      total: summary.totalItems,
+      completed: summary.completed,
+    };
+  });
 });
 
 onMounted(() => {

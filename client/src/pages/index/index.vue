@@ -91,10 +91,8 @@ const titleText = computed(() => {
     return "今日任务已完成";
   }
   for (const stepId of state.task.requiredStepIds) {
-    if (stepId === "step-listen" || stepId === "step-speak" || stepId === "step-recognize") {
-      if (!state.steps[stepId].completed) {
-        return STEP_TITLES[stepId];
-      }
+    if (!state.steps[stepId].completed) {
+      return STEP_TITLES[stepId];
     }
   }
   return "听一听";
@@ -106,27 +104,22 @@ const stepCards = computed(() => {
     return [];
   }
   let assignedNext = false;
-  return state.task.requiredStepIds
-    .filter(
-      (stepId): stepId is "step-listen" | "step-speak" | "step-recognize" =>
-        stepId === "step-listen" || stepId === "step-speak" || stepId === "step-recognize",
-    )
-    .map((stepId, index) => {
-      const summary = state.steps[stepId];
-      const isNext = !summary.completed && !assignedNext;
-      if (isNext) {
-        assignedNext = true;
-      }
-      return {
-        stepId,
-        order: index + 1,
-        title: STEP_TITLES[stepId],
-        doneCount: summary.completedTargetIds.length,
-        totalCount: summary.totalItems,
-        completed: summary.completed,
-        isNext,
-      };
-    });
+  return state.task.requiredStepIds.map((stepId, index) => {
+    const summary = state.steps[stepId];
+    const isNext = !summary.completed && !assignedNext;
+    if (isNext) {
+      assignedNext = true;
+    }
+    return {
+      stepId,
+      order: index + 1,
+      title: STEP_TITLES[stepId],
+      doneCount: summary.completedTargetIds.length,
+      totalCount: summary.totalItems,
+      completed: summary.completed,
+      isNext,
+    };
+  });
 });
 
 const buttonLabel = computed(() => {
@@ -141,7 +134,9 @@ const buttonLabel = computed(() => {
   const anyProgress =
     state.listenCompletedIds.length > 0 ||
     state.speakCompletedIds.length > 0 ||
-    state.recognizeCompletedIds.length > 0;
+    state.recognizeCompletedIds.length > 0 ||
+    state.readCompletedIds.length > 0 ||
+    state.gameCompleted;
   return anyProgress ? "继续学习" : "开始学习";
 });
 

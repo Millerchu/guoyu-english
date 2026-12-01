@@ -80,6 +80,9 @@ export async function openSqliteDatabase(executor: SqlExecutor): Promise<LocalDa
       if (!columns.some((column) => column.name === "occurred_at")) {
         await executor.exec(`ALTER TABLE ${table} ADD COLUMN occurred_at TEXT`);
       }
+      if (!columns.some((column) => column.name === "context")) {
+        await executor.exec(`ALTER TABLE ${table} ADD COLUMN context TEXT`);
+      }
     }
   });
   const database = new SqliteLocalDatabase(executor);
@@ -219,7 +222,7 @@ function selectOneSql(store: LocalStoreName): string {
     case "progress":
       return "SELECT progress_key, step_id, target_id, event_id FROM progress WHERE progress_key = ?";
     case "outbox":
-      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at FROM outbox WHERE event_id = ?";
+      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context FROM outbox WHERE event_id = ?";
     case "estimatedStar":
       return "SELECT estimate_key, rule, target_id, event_id, state FROM estimated_star WHERE estimate_key = ?";
     case "pullChange":
@@ -229,7 +232,7 @@ function selectOneSql(store: LocalStoreName): string {
     case "lesson":
       return "SELECT lesson_key, lesson_id, version, steps_json FROM lesson WHERE lesson_key = ?";
     case "ackJournal":
-      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json FROM ack_journal WHERE event_id = ?";
+      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context FROM ack_journal WHERE event_id = ?";
     default: {
       const neverStore: never = store;
       throw new StorageCorruptError(String(neverStore));
@@ -242,7 +245,7 @@ function selectAllSql(store: LocalStoreName): string {
     case "progress":
       return "SELECT progress_key, step_id, target_id, event_id FROM progress";
     case "outbox":
-      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at FROM outbox ORDER BY seq ASC";
+      return "SELECT event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context FROM outbox ORDER BY seq ASC";
     case "estimatedStar":
       return "SELECT estimate_key, rule, target_id, event_id, state FROM estimated_star";
     case "pullChange":
@@ -252,7 +255,7 @@ function selectAllSql(store: LocalStoreName): string {
     case "lesson":
       return "SELECT lesson_key, lesson_id, version, steps_json FROM lesson";
     case "ackJournal":
-      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json FROM ack_journal";
+      return "SELECT event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context FROM ack_journal";
     default: {
       const neverStore: never = store;
       throw new StorageCorruptError(String(neverStore));
@@ -299,9 +302,9 @@ function insertSql(
       const row = parseStoreValue("outbox", value);
       return {
         sql: `INSERT OR REPLACE INTO outbox
-          (event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [row.eventId, row.seq, row.stepId, row.targetId, row.eventType, row.status, row.createdAt, row.childId ?? null, row.occurredAt ?? null],
+          (event_id, seq, step_id, target_id, event_type, status, created_at, child_id, occurred_at, context)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [row.eventId, row.seq, row.stepId, row.targetId, row.eventType, row.status, row.createdAt, row.childId ?? null, row.occurredAt ?? null, row.context ?? null],
       };
     }
     case "estimatedStar": {
@@ -338,9 +341,9 @@ function insertSql(
       const row = parseStoreValue("ackJournal", value);
       return {
         sql: `INSERT OR REPLACE INTO ack_journal
-          (event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [row.eventId, row.result, row.stepId, row.targetId, row.eventType, row.createdAt, row.ackedAt, row.childId ?? null, row.occurredAt ?? null, row.settlementJson ?? null],
+          (event_id, result, step_id, target_id, event_type, created_at, acked_at, child_id, occurred_at, settlement_json, context)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [row.eventId, row.result, row.stepId, row.targetId, row.eventType, row.createdAt, row.ackedAt, row.childId ?? null, row.occurredAt ?? null, row.settlementJson ?? null, row.context ?? null],
       };
     }
     default: {
@@ -370,6 +373,7 @@ function mapRow<K extends LocalStoreName>(store: K, row: SqlRow): LocalRecords[K
         createdAt: requiredText(row, "created_at"),
         childId: row.child_id,
         occurredAt: row.occurred_at,
+        context: row.context,
       });
     case "estimatedStar":
       return parseStoreValue(store, {
@@ -407,6 +411,7 @@ function mapRow<K extends LocalStoreName>(store: K, row: SqlRow): LocalRecords[K
         childId: row.child_id,
         occurredAt: row.occurred_at,
         settlementJson: row.settlement_json,
+        context: row.context,
         ackedAt: requiredText(row, "acked_at"),
       });
     default: {

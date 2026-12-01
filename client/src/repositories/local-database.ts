@@ -1,4 +1,4 @@
-import type { LearningStepId, OutboxAckResult } from "./types";
+import type { LearningContext, LearningEventType, LearningStepId, OutboxAckResult } from "./types";
 
 export const LOCAL_STORE_NAMES = [
   "progress",
@@ -28,14 +28,17 @@ export interface OutboxRecord {
   readonly seq: number;
   readonly stepId: LearningStepId;
   readonly targetId: string | null;
-  readonly eventType: "STEP_FINISHED";
+  readonly eventType: LearningEventType;
+  readonly context?: LearningContext;
   readonly status: "PENDING" | OutboxAckResult;
   readonly createdAt: string;
 }
 
+export type EstimatedStarRule = "SPEAK_STAR" | "READ_STAR" | "COURSE_GAME_STAR";
+
 export interface EstimatedStarRecord {
   readonly estimateKey: string;
-  readonly rule: "SPEAK_STAR";
+  readonly rule: EstimatedStarRule;
   readonly targetId: string;
   readonly eventId: string;
   readonly state: "PENDING";
@@ -66,7 +69,8 @@ export interface AckJournalRecord {
   readonly result: OutboxAckResult;
   readonly stepId: LearningStepId;
   readonly targetId: string | null;
-  readonly eventType: "STEP_FINISHED";
+  readonly eventType: LearningEventType;
+  readonly context?: LearningContext;
   readonly createdAt: string;
   readonly ackedAt: string;
 }

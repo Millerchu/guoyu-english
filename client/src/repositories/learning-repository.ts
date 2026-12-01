@@ -10,6 +10,7 @@ import {
   PullPageNotSavedError,
   StorageReadError,
 } from "./errors";
+import type { EstimatedStarRule } from "./local-database";
 import { LOCAL_CURSOR_ID, type LocalDatabase, type LocalTransaction } from "./local-database";
 import { shanghaiLearningDay } from "../learning/uuid";
 import { readTaskActivity } from "./task-activity";
@@ -23,11 +24,13 @@ import {
   lessonKeyOf,
   parseVersion,
   progressKeyOf,
-  speakStarKey,
+  starKeyOf,
 } from "./record-parse";
 import type {
   EventSettlement,
   LearningAction,
+  LearningContext,
+  LearningEventType,
   ConnectedLearningRepository,
   LearningStepId,
   LessonSnapshot,
@@ -43,8 +46,10 @@ interface ParsedAction {
   readonly childId: number;
   readonly occurredAt: string;
   readonly eventId: string;
+  readonly eventType: LearningEventType;
   readonly stepId: LearningStepId;
   readonly targetId: string | null;
+  readonly context?: LearningContext;
 }
 
 interface StoredPayload {
@@ -52,7 +57,8 @@ interface StoredPayload {
   readonly occurredAt?: string;
   readonly stepId: LearningStepId;
   readonly targetId: string | null;
-  readonly eventType: "STEP_FINISHED";
+  readonly eventType: LearningEventType;
+  readonly context?: LearningContext;
 }
 
 export interface LearningRepositoryOptions {
@@ -101,17 +107,19 @@ export function createLearningRepository(
             occurredAt: parsed.occurredAt,
             stepId: parsed.stepId,
             targetId: parsed.targetId,
-            eventType: "STEP_FINISHED",
+            eventType: parsed.eventType,
+            ...(parsed.context ? { context: parsed.context } : {}),
             status: "PENDING",
             createdAt: now().toISOString(),
           });
-          if (parsed.stepId === "step-speak" && parsed.targetId) {
-            const estimateKey = prefix + speakStarKey(parsed.targetId);
+          const starRule = estimatedStarRuleFor(parsed);
+          if (starRule !== null && parsed.targetId) {
+            const estimateKey = prefix + starKeyOf(starRule, parsed.targetId);
             const priorStar = await tx.get("estimatedStar", estimateKey);
             if (!priorStar) {
               await tx.put("estimatedStar", {
                 estimateKey,
-                rule: "SPEAK_STAR",
+                rule: starRule,
                 targetId: parsed.targetId,
                 eventId: parsed.eventId,
                 state: "PENDING",
@@ -167,6 +175,7 @@ export function createLearningRepository(
             stepId: row.stepId,
             targetId: row.targetId,
             eventType: row.eventType,
+            ...(row.context ? { context: row.context } : {}),
             createdAt: row.createdAt,
             ackedAt: now().toISOString(),
           });
@@ -250,16 +259,57 @@ function parseLearningAction(action: LearningAction): ParsedAction {
   if (typeof stepValue !== "string" || !isLearningStepId(stepValue)) {
     throw new InvalidLearningActionError("步骤无效，没有保存");
   }
+  const eventType = action.eventType === undefined ? "STEP_FINISHED" : action.eventType;
+  if (eventType !== "STEP_FINISHED" && eventType !== "GAME_FINISHED") {
+    throw new InvalidLearningActionError("事件类型无效，没有保存");
+  }
+  const context = action.context;
+  if (context !== undefined && context !== "COURSE") {
+    throw new InvalidLearningActionError("学习上下文无效，没有保存");
+  }
   const targetId = parseOptionalToken(action.targetId, "targetId", 80);
-  if (stepValue === "step-speak" && targetId === null) {
-    throw new InvalidLearningActionError("跟我说缺少句子，没有保存");
+  if (stepValue === "step-game") {
+    if (eventType !== "GAME_FINISHED" || context !== "COURSE" || targetId === null) {
+      throw new InvalidLearningActionError("小游戏记录无效，没有保存");
+    }
+  } else {
+    if (eventType !== "STEP_FINISHED") {
+      throw new InvalidLearningActionError("步骤与事件类型不匹配，没有保存");
+    }
+    if (stepValue === "step-speak" && targetId === null) {
+      throw new InvalidLearningActionError("跟我说缺少句子，没有保存");
+    }
+    if (stepValue === "step-read" && targetId === null) {
+      throw new InvalidLearningActionError("读一句缺少句子，没有保存");
+    }
   }
   if (!Number.isSafeInteger(action.childId) || action.childId < 1) throw new InvalidArgumentError("childId");
   if (typeof action.occurredAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(action.occurredAt)
       || !Number.isFinite(Date.parse(action.occurredAt))) throw new InvalidArgumentError("occurredAt");
   const occurredAt = new Date(action.occurredAt).toISOString();
   if (occurredAt.slice(0, 19) !== action.occurredAt.slice(0, 19)) throw new InvalidArgumentError("occurredAt");
-  return { eventId, childId: action.childId, occurredAt, stepId: stepValue, targetId };
+  return {
+    eventId,
+    childId: action.childId,
+    occurredAt,
+    eventType,
+    stepId: stepValue,
+    targetId,
+    ...(context ? { context } : {}),
+  };
+}
+
+function estimatedStarRuleFor(action: ParsedAction): EstimatedStarRule | null {
+  if (action.stepId === "step-speak") {
+    return "SPEAK_STAR";
+  }
+  if (action.stepId === "step-read") {
+    return "READ_STAR";
+  }
+  if (action.stepId === "step-game" && action.context === "COURSE") {
+    return "COURSE_GAME_STAR";
+  }
+  return null;
 }
 
 function parseAckResult(result: OutboxAckResult): OutboxAckResult {
@@ -271,7 +321,8 @@ function parseAckResult(result: OutboxAckResult): OutboxAckResult {
 
 function samePayload(record: StoredPayload, action: ParsedAction): boolean {
   return record.childId === action.childId && record.occurredAt === action.occurredAt &&
-    record.eventType === "STEP_FINISHED" && record.stepId === action.stepId && record.targetId === action.targetId;
+    record.eventType === action.eventType && record.stepId === action.stepId &&
+    record.targetId === action.targetId && (record.context ?? undefined) === (action.context ?? undefined);
 }
 
 function compatibleAck(saved: OutboxAckResult, incoming: OutboxAckResult): boolean {
@@ -289,15 +340,18 @@ function toOutboxEntry(record: {
   childId: number;
   occurredAt: string;
   eventId: string;
+  eventType: LearningEventType;
   stepId: LearningStepId;
   targetId: string | null;
+  context?: LearningContext;
 }): OutboxEntry {
   const entry: OutboxEntry = {
     eventId: record.eventId,
     childId: record.childId,
     occurredAt: record.occurredAt,
-    eventType: "STEP_FINISHED",
+    eventType: record.eventType,
     stepId: record.stepId,
+    ...(record.context ? { context: record.context } : {}),
   };
   if (record.targetId !== null) {
     return { ...entry, targetId: record.targetId };

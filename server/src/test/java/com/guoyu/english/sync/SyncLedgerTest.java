@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.guoyu.english.auth.application.DeviceAuthenticator;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -22,7 +23,11 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.guoyu.english.common.persistence.Timestamps;
 import com.guoyu.english.common.security.Digests;
+import com.guoyu.english.course.application.LessonQueryService;
+import com.guoyu.english.learning.domain.DailyAssignmentSnapshot;
+import com.guoyu.english.learning.infrastructure.DailyAssignmentMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -37,6 +42,18 @@ class SyncLedgerTest {
     @Autowired TransactionTemplate transactions;
     @Autowired SyncService service;
     @Autowired DeviceAuthenticator devices;
+    @Autowired LessonQueryService lessonQueryService;
+    @Autowired DailyAssignmentMapper assignmentMapper;
+
+    @BeforeEach
+    void cleanRuntimeTables() {
+        db.execute("""
+                TRUNCATE sync_change_log, badge_award, daily_checkin, star_ledger,
+                         daily_step_progress, learning_event, daily_assignment,
+                         device_child_binding, client_device, child_profile, family_account
+                RESTART IDENTITY CASCADE
+                """);
+    }
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
@@ -84,7 +101,7 @@ class SyncLedgerTest {
         assertThat(push(first, epoch, speak).at("/data/results/0")).isEqualTo(ack);
         assertThat(db.queryForObject("select learning_day::text from star_ledger", String.class))
                 .isEqualTo(time.atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString());
-        PushEvent changed = new PushEvent(speak.eventId(), child, time, "STEP_FINISHED", "step-listen", null);
+        PushEvent changed = new PushEvent(speak.eventId(), child, time, "STEP_FINISHED", "step-listen", null, null);
         assertThat(push(first, epoch, changed).at("/data/results/0/code").asText()).isEqualTo("EVENT_ID_REUSED");
         JsonNode mixed = push(first, epoch, event(other,time,"step-listen",null),event(child,time,"step-listen",null));
         assertThat(status(mixed)).isEqualTo("REJECTED");
@@ -138,6 +155,152 @@ class SyncLedgerTest {
         read(path + "0", first, 401);
     }
 
+    @Test
+    void fiveStepTaskAndLegacyThreeStepSnapshotCompleteByFrozenRequiredSteps() throws Exception {
+        long family = db.queryForObject("insert into family_account default values returning id", Long.class);
+        long fiveStepChild = child(family);
+        long legacyChild = child(family);
+        String first = device(family, fiveStepChild);
+        String second = device(family, fiveStepChild);
+        db.update("insert into device_child_binding values (?,?)",
+                devices.requireActive(first).getDeviceId(), legacyChild);
+        String epoch = read("/status", first, 200).at("/data/streamEpoch").asText();
+
+        // 1. 新五步任务通过 /home/today 冻结 requiredStepIds（含 step-read、step-game）
+        var todayResponse = http.perform(get("/api/v1/home/today?childId=" + fiveStepChild)
+                .header("Authorization", first)).andReturn().getResponse();
+        assertThat(todayResponse.getStatus()).isEqualTo(200);
+        JsonNode todayData = json.readTree(todayResponse.getContentAsByteArray()).path("data");
+        assertThat(todayData.path("requiredStepIds")).map(JsonNode::asText)
+                .containsExactly("step-listen", "step-speak", "step-recognize", "step-read", "step-game");
+        LocalDate todayDay = LocalDate.parse(todayData.path("learningDay").asText());
+        Instant now = todayDay.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
+
+        List<String> sentences = db.queryForList(
+                "select sentence_id from lesson_step_sentence where step_id='step-read' order by sort_order",
+                String.class);
+        assertThat(sentences).hasSize(5);
+
+        push(first, epoch, event(fiveStepChild, now, "step-listen", null));
+        for (String sentence : sentences) {
+            push(first, epoch, event(fiveStepChild, now, "step-speak", sentence));
+        }
+        push(first, epoch, event(fiveStepChild, now, "step-recognize", null));
+        assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(5);
+        assertThat(countForChild("daily_checkin", fiveStepChild)).isZero();
+        assertThat(countForChild("badge_award", fiveStepChild)).isZero();
+
+        // 2. 读一句校验：缺目标/非法目标拒绝；同句不重复发星；与 SPEAK_STAR 独立
+        assertThat(status(push(first, epoch, event(fiveStepChild, now, "step-read", null)))).isEqualTo("REJECTED");
+        assertThat(status(push(first, epoch, event(fiveStepChild, now, "step-read", "unknown")))).isEqualTo("REJECTED");
+
+        PushEvent readFirst = event(fiveStepChild, now, "STEP_FINISHED", "step-read", sentences.get(0), null);
+        JsonNode readAck = push(first, epoch, readFirst).at("/data/results/0");
+        assertThat(readAck.path("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(readAck.at("/grantOutcomes/0/grantKey").asText())
+                .isEqualTo(fiveStepChild + ":" + todayDay + ":READ_STAR:" + sentences.get(0));
+        assertThat(push(first, epoch, readFirst).at("/data/results/0/status").asText()).isEqualTo("DUPLICATE");
+        assertThat(status(push(second, epoch, event(fiveStepChild, now, "step-read", sentences.get(0)))))
+                .isEqualTo("ACCEPTED");
+        assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(6);
+
+        for (String sentence : sentences.subList(1, sentences.size())) {
+            push(first, epoch, event(fiveStepChild, now, "step-read", sentence));
+        }
+        assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(10);
+        assertThat(db.queryForObject(
+                "select count(*) from daily_step_progress where child_id=? and step_id='step-read'",
+                Integer.class, fiveStepChild)).isEqualTo(1);
+        assertThat(countForChild("daily_checkin", fiveStepChild)).isZero();
+        assertThat(countForChild("badge_award", fiveStepChild)).isZero();
+
+        // 3. 课程小游戏校验：无 context、FREE、STEP_FINISHED+step-game、未知课程均拒绝
+        assertThat(status(push(first, epoch, event(fiveStepChild, now, "GAME_FINISHED", "step-game", "animals-001", null))))
+                .isEqualTo("REJECTED");
+        assertThat(status(push(first, epoch, event(fiveStepChild, now, "GAME_FINISHED", "step-game", "animals-001", "FREE"))))
+                .isEqualTo("REJECTED");
+        assertThat(status(push(first, epoch, event(fiveStepChild, now, "STEP_FINISHED", "step-game", "animals-001", "COURSE"))))
+                .isEqualTo("REJECTED");
+        assertThat(status(push(first, epoch, event(fiveStepChild, now, "GAME_FINISHED", "step-game", "other-001", "COURSE"))))
+                .isEqualTo("REJECTED");
+        assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(10);
+
+        // 4. 合法 COURSE 小游戏发 1 星并完成五步打卡贴纸，重放或跨设备重玩不重复发奖
+        PushEvent gameEvent = event(fiveStepChild, now, "GAME_FINISHED", "step-game", "animals-001", "COURSE");
+        JsonNode gameAck = push(first, epoch, gameEvent).at("/data/results/0");
+        assertThat(gameAck.path("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(gameAck.at("/grantOutcomes/0/grantKey").asText())
+                .isEqualTo(fiveStepChild + ":" + todayDay + ":COURSE_GAME_STAR:animals-001");
+        assertThat(gameAck.at("/grantOutcomes/0/delta").asInt()).isEqualTo(1);
+        assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(11);
+        assertThat(countForChild("daily_checkin", fiveStepChild)).isEqualTo(1);
+        assertThat(countForChild("badge_award", fiveStepChild)).isEqualTo(1);
+
+        assertThat(push(first, epoch, gameEvent).at("/data/results/0/status").asText()).isEqualTo("DUPLICATE");
+        assertThat(status(push(second, epoch,
+                event(fiveStepChild, now, "GAME_FINISHED", "step-game", "animals-001", "COURSE"))))
+                .isEqualTo("ACCEPTED");
+        PushEvent mutatedGame = new PushEvent(
+                gameEvent.eventId(), fiveStepChild, now.plusSeconds(1), "GAME_FINISHED", "step-game", "animals-001", "COURSE");
+        assertThat(push(first, epoch, mutatedGame).at("/data/results/0/code").asText()).isEqualTo("EVENT_ID_REUSED");
+        assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(11);
+        assertThat(countForChild("daily_checkin", fiveStepChild)).isEqualTo(1);
+        assertThat(countForChild("badge_award", fiveStepChild)).isEqualTo(1);
+
+        // Pull 含 READ_STAR、COURSE_GAME_STAR、step-read/step-game 进度、11 颗确认星和当日贴纸
+        List<String> resources = new java.util.ArrayList<>();
+        int confirmedStars = -1;
+        String pullCursor = "0";
+        JsonNode pullData;
+        do {
+            pullData = read("/pull?streamEpoch=" + epoch + "&childId=" + fiveStepChild
+                    + "&limit=100&cursor=" + pullCursor, first, 200).path("data");
+            for (JsonNode change : pullData.path("changes")) {
+                String resource = change.path("resource").asText();
+                resources.add(resource);
+                if (("reward_summary:" + fiveStepChild).equals(resource)) {
+                    confirmedStars = change.path("value").path("confirmedStars").asInt(-1);
+                }
+            }
+            pullCursor = pullData.path("nextCursor").asText();
+        } while (pullData.path("hasMore").asBoolean());
+        assertThat(confirmedStars).isEqualTo(11);
+        assertThat(resources).contains(
+                "star_ledger:" + fiveStepChild + ":" + todayDay + ":READ_STAR:" + sentences.get(0),
+                "star_ledger:" + fiveStepChild + ":" + todayDay + ":COURSE_GAME_STAR:animals-001",
+                "daily_step_progress:" + fiveStepChild + ":" + todayDay + ":step-read",
+                "daily_step_progress:" + fiveStepChild + ":" + todayDay + ":step-game",
+                "daily_checkin:" + fiveStepChild + ":" + todayDay);
+
+        // 5. 旧三步快照：冻结为听、说、认时，三步完成即发放每日贴纸，不要求读一句与小游戏
+        ZoneId shanghai = ZoneId.of("Asia/Shanghai");
+        DailyAssignmentSnapshot legacySnapshot = new DailyAssignmentSnapshot(
+                todayDay,
+                shanghai.getId(),
+                1,
+                1,
+                1,
+                List.of("step-listen", "step-speak", "step-recognize"),
+                lessonQueryService.getLesson("animals-001", 1));
+        assignmentMapper.insert(
+                "task-" + legacyChild + "-legacy",
+                legacyChild,
+                todayDay,
+                todayDay.atStartOfDay(shanghai).toOffsetDateTime(),
+                todayDay.plusDays(1).atStartOfDay(shanghai).toOffsetDateTime(),
+                Timestamps.offset(now),
+                json.writeValueAsString(legacySnapshot));
+
+        push(first, epoch, event(legacyChild, now, "step-listen", null));
+        for (String sentence : sentences) {
+            push(first, epoch, event(legacyChild, now, "step-speak", sentence));
+        }
+        push(first, epoch, event(legacyChild, now, "step-recognize", null));
+        assertThat(countForChild("star_ledger", legacyChild)).isEqualTo(5);
+        assertThat(countForChild("daily_checkin", legacyChild)).isEqualTo(1);
+        assertThat(countForChild("badge_award", legacyChild)).isEqualTo(1);
+    }
+
     private void verifyItemProgress(String token, String epoch, long child, Instant time) throws Exception {
         int before = count("daily_step_progress");
         assertThat(status(push(token, epoch, event(child, time, "step-listen", "unrelated")))).isEqualTo("REJECTED");
@@ -187,6 +350,10 @@ class SyncLedgerTest {
         return db.queryForObject("select count(*) from " + table, Integer.class);
     }
 
+    private int countForChild(String table, long childId) {
+        return db.queryForObject("select count(*) from " + table + " where child_id=?", Integer.class, childId);
+    }
+
     private long child(long family) {
         return db.queryForObject("insert into child_profile(family_id,nickname,age_band) values (?,'demo','AGE_5') returning id",
                 Long.class, family);
@@ -202,7 +369,11 @@ class SyncLedgerTest {
     }
 
     private PushEvent event(long child, Instant time, String step, String target) {
-        return new PushEvent(UUID.randomUUID().toString(), child, time, "STEP_FINISHED", step, target);
+        return event(child, time, "STEP_FINISHED", step, target, null);
+    }
+
+    private PushEvent event(long child, Instant time, String eventType, String step, String target, String context) {
+        return new PushEvent(UUID.randomUUID().toString(), child, time, eventType, step, target, context);
     }
 
     private String status(JsonNode envelope) {

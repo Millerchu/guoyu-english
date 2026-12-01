@@ -16,9 +16,9 @@
 | GET `/parent/devices` | 家长令牌 | 设备摘要及绑定儿童 |
 | DELETE `/parent/devices/{deviceId}` | 家长令牌 | 撤销结果，重复撤销返回已撤销 |
 | GET `/lessons/{lessonId}?version=` | 无，查询发布的指定课程版本 | 课程主题、词条、句子、步骤与媒体元数据 |
-| GET `/home/today?childId=` | 设备令牌，须绑定该儿童 | `taskId`、`lessonId`、`lessonVersion`、`learningDay`、`requiredStepIds`、`snapshotHash`、`snapshot`，以及 S08 固定默认值 `stepProgress`、`confirmedStars`、`stickerGranted` |
+| GET `/home/today?childId=` | 设备令牌，须绑定该儿童 | `taskId`、`lessonId`、`lessonVersion`、`learningDay`、`requiredStepIds`、`snapshotHash`、`snapshot`，以及初始 `stepProgress`、`confirmedStars`、`stickerGranted` |
 
-同一儿童在同一上海学习日重复领取返回原任务和快照。首堂动物课冻结 `animals-001` 版本 1，必做步骤是听、说、认。S11 使用 Pull 的进度与奖励投影更新首页。课程图片和音频使用相对存储键，由 H5 同源入口的 `/media/` 提供。资源包清单与校验属于 S15。
+同一儿童在同一上海学习日重复领取返回原任务和快照；已发行的旧三步（听、说、认）快照及 `snapshotHash` 保持不变。S12 起新发行的 `animals-001` 版本 1 任务必做步骤为五步（`step-listen`、`step-speak`、`step-recognize`、`step-read`、`step-game`）。S11 使用 Pull 的进度与奖励投影更新首页。课程图片和音频使用相对存储键，由 H5 同源入口的 `/media/` 提供。资源包清单与校验属于 S15。
 
 ## 同步
 
@@ -30,16 +30,16 @@
 | POST `/sync/push` | `schemaVersion: 2`、`streamEpoch`、`events`，最多 100 条且 UTF-8 正文不超过 256 KiB | `streamEpoch`、逐条 `results` |
 | GET `/sync/pull` | `childId`、`streamEpoch`、`cursor`（首次用 `0`）、`limit`（1–500，服务端单页最多 20 条） | `streamEpoch`、`changes`、字符串 `nextCursor`、`hasMore` |
 
-事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType: "STEP_FINISHED"`、`stepId`，逐项完成时传 `targetId`。跟读传 `sentenceId`，听与认分别传 `lexemeId` 和 `questionId`。重试保持原事件 ID、儿童、时间和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
+事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType`（`STEP_FINISHED` 或 `GAME_FINISHED`）、`stepId`，可选 `targetId` 与 `context`。听、说、认、读使用 `STEP_FINISHED`（其中跟我说与读一句必填 `sentenceId`，听与认分别传 `lexemeId` 和 `questionId`）；课程小游戏使用 `eventType: "GAME_FINISHED"`、`stepId: "step-game"`、`targetId: "animals-001"`、`context: "COURSE"`（缺省或 `FREE` 的 `GAME_FINISHED` 将被拒绝）。重试保持原事件 ID、儿童、时间、类型、上下文和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
 
-每条 ACK 返回 `eventId` 和 `status`。状态为 `ACCEPTED` 或 `DUPLICATE` 时，返回 `streamEpoch`、字符串 `commitCursor` 和 `grantOutcomes`。状态为 `REJECTED` 时，返回 `code`，客户端保留被拒记录及其原因。相同事件 ID 携带不同载荷时以 `EVENT_ID_REUSED` 拒绝。事件、奖励和变更日志按单条事务提交，一个批次可以部分成功。
+每条 ACK 返回 `eventId` 和 `status`。状态为 `ACCEPTED` 或 `DUPLICATE` 时，返回 `streamEpoch`、字符串 `commitCursor` 和 `grantOutcomes`。状态为 `REJECTED` 时，返回 `code`，客户端保留被拒记录及其原因。相同事件 ID 携带不同载荷时以 `EVENT_ID_REUSED` 拒绝。事件、奖励和变更日志按单条事务提交，一个批次可以部分成功。每日贴纸 `CHECKIN_STICKER` 按当日 `daily_assignment.required_step_ids` 全部完成后触发（旧三步任务仍按三步完成，新五步任务需五步全部完成）。
 
 Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`。客户端按代次和儿童持久化变更与游标，两者在同一端侧事务提交。
 
 | `resource` | `value` 与用途 |
 | --- | --- |
 | `reward_summary:{childId}` | `streamEpoch`、`settlementCursor`、累计 `confirmedStars`、接收窗口内的 `grants`。首页累计确认星加上该快照尚未覆盖的本机预估星 |
-| `star_ledger:{grantKey}` | `grantKey`、`delta`。跟读奖励键为 `{childId}:{learningDay}:SPEAK_STAR:{sentenceId}` |
+| `star_ledger:{grantKey}` | `grantKey`、`delta`。跟读键 `{childId}:{learningDay}:SPEAK_STAR:{sentenceId}`，读一句键 `{childId}:{learningDay}:READ_STAR:{sentenceId}`，课程小游戏键 `{childId}:{learningDay}:COURSE_GAME_STAR:{lessonId}` |
 | `daily_step_progress:{childId}:{learningDay}:{stepId}` | `learningDay`、`stepId`、`completed`，回显已完成的步骤 |
 | `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
 

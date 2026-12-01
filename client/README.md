@@ -3,7 +3,7 @@
 uni-app（Vue 3 + TypeScript + Pinia）单套代码，同时输出 **Android APK** 与 **H5**。
 儿童端与家长端页面都在这一套工程里，不拆两个仓库。
 
-S11 在动物课「听一听、跟我说、认一认、完成页」上接入配对码、今日任务与端云同步。首页从本地进度和 Pull 投影回显已完成步骤、累计星星和今日贴纸。H5 用 IndexedDB + Cache Storage，Android 使用 SQLite 和原生录音适配。学习动作、outbox 与预估星星在同一个事务里写入，重试沿用原 UUID、儿童 ID 和 UTC 发生时间。缺少归属或时间的旧事件仍留在本机。麦克风跳过留待 S13。Android 尚无 APK 或设备验收结果。
+S11 在动物课「听一听、跟我说、认一认、完成页」上接入配对码、今日任务与端云同步；S12 补充「读一句（`pages/learn/read`）」与「课程小游戏（`pages/learn/game`）」，兼容旧三步快照与新五步快照。首页从本地进度和 Pull 投影回显已完成步骤、累计星星和今日贴纸。H5 用 IndexedDB + Cache Storage，Android 使用 SQLite 和原生录音适配。学习动作、outbox 与预估星星在同一个事务里写入，重试沿用原 UUID、儿童 ID 和 UTC 发生时间。缺少归属或时间的旧事件仍留在本机。麦克风跳过留待 S13。Android 尚无 APK 或设备验收结果。
 
 ## 技术基线
 
@@ -27,7 +27,7 @@ client/
 ├── src/
 │   ├── pages/
 │   │   ├── index/index.vue       # 首页入口（读取已准备任务，不写死儿童身份）
-│   │   └── learn/                # 听一听、跟我说、认一认、完成页
+│   │   └── learn/                # 听一听、跟我说、认一认、读一句、小游戏、完成页
 │   ├── components/               # 进度头、糖果主按钮、保存状态提示
 │   ├── learning/                 # animals-001 契约数据、已准备任务存储、学习流控制器
 │   ├── stores/                   # Pinia 学习进度 store
@@ -37,7 +37,7 @@ client/
 │   ├── sync/                     # outbox 拆批、退避、逐条 ACK
 │   ├── api/                      # /api/v1/sync 的类型和 HTTP 传输
 │   ├── styles/tokens.css         # 色板、字号、间距、圆角、主按钮高度
-│   ├── pages.json                # 注册首页、连接设备页与四张学习页
+│   ├── pages.json                # 注册首页、连接设备页与六张学习页
 │   ├── manifest.json             # 应用名「果语」，Android 应用 ID
 │   ├── App.vue
 │   └── main.ts                   # Pinia
@@ -46,11 +46,11 @@ client/
 └── tsconfig.json
 ```
 
-读一句与小游戏页面留待 S12，家长页留待 S16。存储实现放在 `src/repositories/`，没有再拆 `h5/` 和 `android/` 子目录。
+家长页留待 S16，麦克风跳过留待 S13。存储实现放在 `src/repositories/`，没有再拆 `h5/` 和 `android/` 子目录。
 
 ## 页面路由
 
-共享契约已经点名 `pages/index/index`、`pages/learn/listen`、`pages/learn/speak`、`pages/learn/recognize`、`pages/learn/complete`，当前 `src/pages.json` 已全部注册。读一句 `pages/learn/read` 到 S12 再做。
+共享契约与 S12 已落地 `pages/index/index`、`pages/learn/listen`、`pages/learn/speak`、`pages/learn/recognize`、`pages/learn/read`、`pages/learn/game`、`pages/learn/complete`，当前 `src/pages.json` 已全部注册。
 
 tabBar、游戏入口仍有评审分歧，共享契约没有登记 tabBar。本阶段不放 tabBar，也不把下表其余行当成已经实现的页面。
 
@@ -92,7 +92,7 @@ tabBar、游戏入口仍有评审分歧，共享契约没有登记 tabBar。本�
 
 客户端不是权威数据源。页面通过 `src/repositories/` 的五个方法访问，不直接打开 IndexedDB，也不直接发 HTTP。数据库打不开或事务失败时，方法会拒绝；读失败不会返回空列表冒充成功。失败反馈的 `saved` 固定为 `false`，文案不是「已保存」。
 
-`saveLearningAction` 在同一事务里写进度、outbox 和跟我说的预估星星。听一听、认一认、读一句不写预估星星。跟我说同一句子只留一条 `PENDING` 预估，ACK 不删除它。`listOutbox` 只返回尚未确认的事件。`ACCEPTED` 和 `DUPLICATE` 在同一事务写入确认记录后再移出 outbox；`REJECTED` 留在本地并退出待推送队列，`eventId` 不变。`savePullPage` 先写变更，最后写游标；中途失败则整页回滚，旧游标还在。
+`saveLearningAction` 在同一事务里写进度、outbox 和预估星星（跟我说 `SPEAK_STAR`、读一句 `READ_STAR`、课程小游戏 `COURSE_GAME_STAR`）。听一听、认一认不写预估星星。同一奖励键只留一条 `PENDING` 预估，ACK 不删除它。`listOutbox` 只返回尚未确认的事件。`ACCEPTED` 和 `DUPLICATE` 在同一事务写入确认记录后再移出 outbox；`REJECTED` 留在本地并退出待推送队列，`eventId` 不变。`savePullPage` 先写变更，最后写游标；中途失败则整页回滚，旧游标还在。
 
 Push 请求字段是 `schemaVersion`、`streamEpoch`、`events[].eventId/eventType/stepId/targetId`。学习动作签名里没有 `childId`，这里不编造儿童编号。单批最多 100 条、256 KiB。网络失败按 5 秒、15 秒、45 秒、最长 5 分钟退避，抖动不超过该档；`429` 优先使用 `Retry-After`。`DEVICE_REVOKED` 停止同步，不把队列改记到别的身份。
 
@@ -127,6 +127,7 @@ npm run type-check
 npm run check:repository
 npm run check:storage
 npm run check:s10
+npm run check:s12
 npm run dev:h5
 npm run build:h5
 ```

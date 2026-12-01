@@ -22,6 +22,7 @@ const VALID_STEPS: readonly LearningStepId[] = [
   "step-speak",
   "step-recognize",
   "step-read",
+  "step-game",
 ];
 
 function isValidStepId(value: unknown): value is LearningStepId {

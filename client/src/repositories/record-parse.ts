@@ -1,4 +1,5 @@
 import { InvalidArgumentError, StorageCorruptError } from "./errors";
+import type { EstimatedStarRule } from "./local-database";
 import type {
   AckJournalRecord,
   EstimatedStarRecord,
@@ -10,13 +11,22 @@ import type {
   PullChangeRecord,
   PullCursorRecord,
 } from "./local-database";
-import type { LearningStepId, OutboxAckResult } from "./types";
+import type { LearningContext, LearningEventType, LearningStepId, OutboxAckResult } from "./types";
 
 const STEP_IDS: readonly LearningStepId[] = [
   "step-listen",
   "step-speak",
   "step-recognize",
   "step-read",
+  "step-game",
+];
+
+const EVENT_TYPES: readonly LearningEventType[] = ["STEP_FINISHED", "GAME_FINISHED"];
+
+const STAR_RULES: readonly EstimatedStarRule[] = [
+  "SPEAK_STAR",
+  "READ_STAR",
+  "COURSE_GAME_STAR",
 ];
 
 const ACK_RESULTS: readonly OutboxAckResult[] = ["ACCEPTED", "DUPLICATE", "REJECTED"];
@@ -65,6 +75,25 @@ export function parseCursor(value: unknown): string {
 
 export function isLearningStepId(value: string): value is LearningStepId {
   return STEP_IDS.some((stepId) => stepId === value);
+}
+
+export function isLearningEventType(value: unknown): value is LearningEventType {
+  return typeof value === "string" && EVENT_TYPES.some((item) => item === value);
+}
+
+function isStarRule(value: unknown): value is EstimatedStarRule {
+  return typeof value === "string" && STAR_RULES.some((item) => item === value);
+}
+
+function readOptionalContext(source: Record<string, unknown>, store: string): LearningContext | undefined {
+  const value = source.context;
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (value === "COURSE") {
+    return value;
+  }
+  throw new StorageCorruptError(store);
 }
 
 function isOutboxStatus(value: unknown): value is OutboxRecord["status"] {
@@ -138,8 +167,12 @@ export function lessonKeyOf(lessonId: string, version: number): string {
   return `${lessonId}:${version}`;
 }
 
+export function starKeyOf(rule: EstimatedStarRule, targetId: string): string {
+  return `${rule}:${targetId}`;
+}
+
 export function speakStarKey(targetId: string): string {
-  return `SPEAK_STAR:${targetId}`;
+  return starKeyOf("SPEAK_STAR", targetId);
 }
 
 export function parseProgressRecord(value: unknown): ProgressRecord {
@@ -171,16 +204,18 @@ export function parseOutboxRecord(value: unknown): OutboxRecord {
   if (!isOutboxStatus(status)) {
     throw new StorageCorruptError("outbox");
   }
-  if (source.eventType !== "STEP_FINISHED") {
+  if (!isLearningEventType(source.eventType)) {
     throw new StorageCorruptError("outbox");
   }
+  const context = readOptionalContext(source, "outbox");
   return {
     ...actionContext(source, "outbox"),
+    ...(context ? { context } : {}),
     eventId: readToken(source, "eventId", "outbox", 80),
     seq: readPositiveInt(source, "seq", "outbox"),
     stepId: readStepId(source, "outbox"),
     targetId: readNullableToken(source, "targetId", "outbox", 80),
-    eventType: "STEP_FINISHED",
+    eventType: source.eventType,
     status,
     createdAt: readUtcTime(source, "createdAt", "outbox"),
   };
@@ -188,17 +223,17 @@ export function parseOutboxRecord(value: unknown): OutboxRecord {
 
 export function parseEstimatedStarRecord(value: unknown): EstimatedStarRecord {
   const source = readRecord(value, "estimatedStar");
-  if (source.rule !== "SPEAK_STAR" || source.state !== "PENDING") {
+  if (!isStarRule(source.rule) || source.state !== "PENDING") {
     throw new StorageCorruptError("estimatedStar");
   }
   const targetId = readToken(source, "targetId", "estimatedStar", 80);
-  const estimateKey = readToken(source, "estimateKey", "estimatedStar", 120);
-  if (!matchesScopedKey(estimateKey, speakStarKey(targetId))) {
+  const estimateKey = readToken(source, "estimateKey", "estimatedStar", 180);
+  if (!matchesScopedKey(estimateKey, starKeyOf(source.rule, targetId))) {
     throw new StorageCorruptError("estimatedStar");
   }
   return {
     estimateKey,
-    rule: "SPEAK_STAR",
+    rule: source.rule,
     targetId,
     eventId: readToken(source, "eventId", "estimatedStar", 80),
     state: "PENDING",
@@ -269,17 +304,19 @@ export function parseAckJournalRecord(value: unknown): AckJournalRecord {
   if (!isAckResult(result)) {
     throw new StorageCorruptError("ackJournal");
   }
-  if (source.eventType !== "STEP_FINISHED") {
+  if (!isLearningEventType(source.eventType)) {
     throw new StorageCorruptError("ackJournal");
   }
+  const context = readOptionalContext(source, "ackJournal");
   return {
     ...actionContext(source, "ackJournal"),
+    ...(context ? { context } : {}),
     settlementJson: typeof source.settlementJson === "string" ? source.settlementJson : undefined,
     eventId: readToken(source, "eventId", "ackJournal", 80),
     result,
     stepId: readStepId(source, "ackJournal"),
     targetId: readNullableToken(source, "targetId", "ackJournal", 80),
-    eventType: "STEP_FINISHED",
+    eventType: source.eventType,
     createdAt: readUtcTime(source, "createdAt", "ackJournal"),
     ackedAt: readUtcTime(source, "ackedAt", "ackJournal"),
   };

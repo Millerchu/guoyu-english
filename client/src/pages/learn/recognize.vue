@@ -110,7 +110,7 @@ import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import LessonProgressHeader from "../../components/LessonProgressHeader.vue";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import SaveStatusBanner from "../../components/SaveStatusBanner.vue";
-import { HOME_ROUTE } from "../../learning/animals-lesson";
+import { HOME_ROUTE, STEP_TITLES } from "../../learning/animals-lesson";
 import { createAudioPlayer, preloadResolvedMediaUrls, resolveMediaUrl } from "../../media";
 import { useLearningStore } from "../../stores/learning";
 
@@ -146,7 +146,8 @@ const progressDots = computed(() =>
 
 const nextButtonLabel = computed(() => {
   if (allRecognizeDone.value) {
-    return "完成今日学习";
+    const nextStep = store.nextStepAfter("step-recognize");
+    return nextStep ? `进入${STEP_TITLES[nextStep]}` : "完成今日学习";
   }
   return currentIndex.value < questions.value.length - 1 ? "下一题" : "去未完成的题目";
 });

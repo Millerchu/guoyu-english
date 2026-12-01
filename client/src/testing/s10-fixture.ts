@@ -8,10 +8,13 @@ import {
 import { shanghaiLearningDay } from "../learning/uuid";
 import { prepareMediaAssets, type PrepareMediaResult } from "../media/media-assets";
 
+import type { LearningStepId } from "../repositories/types";
+
 export interface S10FixtureOptions {
   readonly childId?: number;
   readonly taskId?: string;
   readonly learningDay?: string;
+  readonly requiredStepIds?: readonly LearningStepId[];
   readonly now?: Date;
   readonly storage?: KeyValueStorage | null;
 }
@@ -29,7 +32,7 @@ export function buildPreparedAnimalsTask(options: S10FixtureOptions = {}): Prepa
     learningDay,
     lessonId: ANIMALS_LESSON_V1.lessonId,
     lessonVersion: ANIMALS_LESSON_V1.version,
-    requiredStepIds: [...ANIMALS_LESSON_V1.defaultRequiredStepIds],
+    requiredStepIds: [...(options.requiredStepIds ?? ANIMALS_LESSON_V1.defaultRequiredStepIds)],
   };
 }
 

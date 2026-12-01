@@ -55,8 +55,14 @@ export async function readTaskActivity(
         items.push({ stepId: value.stepId, targetId: null });
       } else if (typeof value.grantKey === "string" && resource === `star_ledger:${value.grantKey}`) {
         const speakPrefix = `${prefix}SPEAK_STAR:`;
+        const readPrefix = `${prefix}READ_STAR:`;
+        const gamePrefix = `${prefix}COURSE_GAME_STAR:`;
         if (value.grantKey.startsWith(speakPrefix)) {
           items.push({ stepId: "step-speak", targetId: value.grantKey.slice(speakPrefix.length) });
+        } else if (value.grantKey.startsWith(readPrefix)) {
+          items.push({ stepId: "step-read", targetId: value.grantKey.slice(readPrefix.length) });
+        } else if (value.grantKey.startsWith(gamePrefix)) {
+          items.push({ stepId: "step-game", targetId: value.grantKey.slice(gamePrefix.length) });
         }
       }
     }

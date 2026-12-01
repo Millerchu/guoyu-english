@@ -55,7 +55,7 @@ com.guoyu.english
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/system/health` | 无需令牌。`data` 只有 `status` 与 `version`。不返回口令、地址、令牌或 `MEDIA_ROOT` |
-| GET | `/api/v1/home/today?childId=` | 有效设备令牌且绑定该儿童。按上海学习日领取当天的三步任务，重复领取返回原任务快照 |
+| GET | `/api/v1/home/today?childId=` | 有效设备令牌且绑定该儿童。按上海学习日领取当天动物课任务（S12 起新任务为听、说、认、读、玩五步，已发行旧三步快照保持不变） |
 | GET | `/api/v1/lessons/{lessonId}?version=` | 已发布课程。`animals-001` 的 `version=1` 返回主题、五个词、五个句子和听、说、认、读四步。未知课或未知版本为 400 `INVALID_ARGUMENT`。本接口仍不校验设备令牌 |
 | POST | `/api/v1/parent/bootstrap` | 正文是引导码和新 PIN，请求头带 `Idempotency-Key`。成功后创建唯一家庭并返回 15 分钟 `parentToken` |
 | POST | `/api/v1/parent/children` | 家长会话。昵称、`ageBand`（`AGE_5` / `AGE_6` / `AGE_7`）、每日分钟数、IANA 时区。相同幂等键和相同载荷返回原儿童 |
@@ -104,7 +104,7 @@ H5 能否显示这些 SVG 留到 S10。若到时不能显示，再把同一图�
 `data` 返回 `taskId`、`lessonId`、`lessonVersion`、`learningDay`、
 `requiredStepIds`、`stepProgress`、`confirmedStars`、`stickerGranted`、
 `snapshotHash` 和 `snapshot`。快照冻结动物课版本 1 的内容、题目顺序、时区和规则版本。
-三个必做步骤是 `step-listen`、`step-speak`、`step-recognize`。
+S12 起新发行的任务冻结五个必做步骤（`step-listen`、`step-speak`、`step-recognize`、`step-read`、`step-game`），并开放 `READ_STAR`、`COURSE_GAME_STAR`（`GAME_FINISHED` + `context=COURSE`）以及按快照 `required_step_ids` 判定每日 `CHECKIN_STICKER`；已发行的旧三步快照及原哈希保持不变。
 `stepProgress` 以步骤 ID 为键，S08 返回 0，`confirmedStars` 返回 0，
 `stickerGranted` 返回 false。S11 首页通过 Pull 读取已确认的进度和奖励投影，接口字段见 [API v1](../docs/api/api-v1.md)。
 

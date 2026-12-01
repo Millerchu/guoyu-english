@@ -14,11 +14,10 @@ function encodeEvent(event: SyncPushEvent): SyncPushEvent {
     eventId: event.eventId,
     childId: event.childId,
     occurredAt: event.occurredAt,
-    eventType: "STEP_FINISHED",
+    eventType: event.eventType,
     stepId: event.stepId,
+    ...(event.targetId !== undefined ? { targetId: event.targetId } : {}),
+    ...(event.context !== undefined ? { context: event.context } : {}),
   };
-  if (event.targetId !== undefined) {
-    return { ...encoded, targetId: event.targetId };
-  }
   return encoded;
 }

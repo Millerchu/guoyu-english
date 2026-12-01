@@ -31,6 +31,18 @@
 			}
 		},
 		{
+			"path": "pages/learn/read",
+			"style": {
+				"navigationBarTitleText": "读一句"
+			}
+		},
+		{
+			"path": "pages/learn/game",
+			"style": {
+				"navigationBarTitleText": "小游戏"
+			}
+		},
+		{
 			"path": "pages/learn/complete",
 			"style": {
 				"navigationBarTitleText": "完成今日学习"
