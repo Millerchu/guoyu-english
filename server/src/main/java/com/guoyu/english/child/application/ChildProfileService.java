@@ -2,6 +2,7 @@ package com.guoyu.english.child.application;
 
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,6 +29,8 @@ import com.guoyu.english.common.api.ApiException;
 import com.guoyu.english.common.persistence.Timestamps;
 import com.guoyu.english.common.security.Digests;
 import com.guoyu.english.common.web.RequestIds;
+import com.guoyu.english.learning.api.AssignmentWindowResponse;
+import com.guoyu.english.learning.application.DailyAssignmentService;
 
 /**
  * 创建和列出儿童档案。相同幂等键和相同载荷返回原来的儿童，换载荷不建第二份。
@@ -43,16 +46,20 @@ public class ChildProfileService {
 
     private final RequestIdempotencyMapper requestIdempotencyMapper;
 
+    private final DailyAssignmentService dailyAssignmentService;
+
     private final TimeSource timeSource;
 
     public ChildProfileService(
             FamilyAccountMapper familyAccountMapper,
             ChildProfileMapper childProfileMapper,
             RequestIdempotencyMapper requestIdempotencyMapper,
+            DailyAssignmentService dailyAssignmentService,
             TimeSource timeSource) {
         this.familyAccountMapper = familyAccountMapper;
         this.childProfileMapper = childProfileMapper;
         this.requestIdempotencyMapper = requestIdempotencyMapper;
+        this.dailyAssignmentService = dailyAssignmentService;
         this.timeSource = timeSource;
     }
 
@@ -78,7 +85,7 @@ public class ChildProfileService {
         if (existing != null) {
             return replay(parent, existing, hash);
         }
-        Instant now = timeSource.now();
+        Instant now = timeSource.now().truncatedTo(ChronoUnit.MICROS);
         ChildProfileRow row = new ChildProfileRow();
         row.setFamilyId(parent.getFamilyId());
         row.setNickname(draft.getNickname());
@@ -89,6 +96,9 @@ public class ChildProfileService {
         row.setProfileVersion(1);
         row.setCreatedAt(Timestamps.offset(now));
         childProfileMapper.insert(row);
+        AssignmentWindowResponse assignments = dailyAssignmentService.issueInitial(
+                row.getId(), row.getTimezoneVersion(), now);
+        row.setIssuedThrough(assignments.issuedThrough());
 
         RequestIdempotencyRow record = new RequestIdempotencyRow();
         record.setScope(IdempotencyScope.CHILD_CREATE.name());
@@ -100,7 +110,9 @@ public class ChildProfileService {
         requestIdempotencyMapper.insert(record);
         log.info("儿童档案已创建, requestId={}, familyId={}, childId={}",
                 RequestIds.current(), parent.getFamilyId(), row.getId());
-        return toResponse(row);
+        ChildProfileResponse response = toResponse(row);
+        response.setAssignments(assignments.assignments());
+        return response;
     }
 
     private ChildProfileResponse replay(ParentPrincipal parent, RequestIdempotencyRow existing, String hash) {
@@ -109,13 +121,16 @@ public class ChildProfileService {
                 || !existing.getRequestHash().equals(hash)) {
             throw new ApiException(ApiCode.EVENT_ID_REUSED, ApiCode.EVENT_ID_REUSED.name());
         }
-        ChildProfileRow row = childProfileMapper.findById(existing.getResourceId());
+        ChildProfileRow row = childProfileMapper.findByIdForShare(existing.getResourceId());
         if (row == null || row.getFamilyId() == null || row.getFamilyId() != parent.getFamilyId()) {
             throw new ApiException(ApiCode.EVENT_ID_REUSED, ApiCode.EVENT_ID_REUSED.name());
         }
         log.info("儿童档案幂等返回, requestId={}, familyId={}, childId={}",
                 RequestIds.current(), parent.getFamilyId(), row.getId());
-        return toResponse(row);
+        ChildProfileResponse response = toResponse(row);
+        response.setAssignments(dailyAssignmentService.getInitialAssignments(
+                row.getId(), Timestamps.instant(row.getCreatedAt())));
+        return response;
     }
 
     private ChildProfileResponse toResponse(ChildProfileRow row) {

@@ -17,7 +17,7 @@ S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/sy
 | ArtifactId | `guoyu-english-server` |
 | ORM | MyBatis-Plus 3.5.18。不引入 Spring Data JPA |
 | 数据库 | PostgreSQL 16+。集成测试镜像 `postgres:16` |
-| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`。当前有 `V1__baseline.sql`、`V2__course_media.sql`、`V3__family_child_device.sql` 和 `V5__daily_assignment.sql` |
+| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V5_1__freeze_assignment_windows.sql` |
 
 ## 模块划分
 
@@ -55,10 +55,11 @@ com.guoyu.english
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/system/health` | 无需令牌。`data` 只有 `status` 与 `version`。不返回口令、地址、令牌或 `MEDIA_ROOT` |
-| GET | `/api/v1/home/today?childId=` | 有效设备令牌且绑定该儿童。按上海学习日领取当天动物课任务（S12 起新任务为听、说、认、读、玩五步，已发行旧三步快照保持不变） |
+| GET | `/api/v1/home/today?childId=` | 有效设备令牌且绑定该儿童。按上海学习日领取当天动物课任务，首次领取或发行窗口用尽时补齐七天 |
+| GET | `/api/v1/learning/assignments?childId=&from=&days=` | 有效设备令牌且绑定该儿童。领取今日起最多七天内的冻结任务，默认取七天 |
 | GET | `/api/v1/lessons/{lessonId}?version=` | 已发布课程。`animals-001` 的 `version=1` 返回主题、五个词、五个句子和听、说、认、读四步。未知课或未知版本为 400 `INVALID_ARGUMENT`。本接口仍不校验设备令牌 |
 | POST | `/api/v1/parent/bootstrap` | 正文是引导码和新 PIN，请求头带 `Idempotency-Key`。成功后创建唯一家庭并返回 15 分钟 `parentToken` |
-| POST | `/api/v1/parent/children` | 家长会话。昵称、`ageBand`（`AGE_5` / `AGE_6` / `AGE_7`）、每日分钟数、IANA 时区。相同幂等键和相同载荷返回原儿童 |
+| POST | `/api/v1/parent/children` | 家长会话。昵称、`ageBand`（`AGE_5` / `AGE_6` / `AGE_7`）、每日分钟数、IANA 时区。建档同事务发行七天任务，相同幂等键和载荷返回原儿童 |
 | GET | `/api/v1/parent/children` | 家长会话。空库时 `data` 为 `[]` |
 | POST | `/api/v1/parent/pair-codes` | 家长会话换 5 分钟一次性配对码，请求里带 `childIds` |
 | POST | `/api/v1/devices/pair` | `pairCode`、`deviceId`、`platform`（`ANDROID` 或 `H5`）换设备令牌。正文出现 `pin` 或 `newPin` 时拒绝，并且不消费配对码 |

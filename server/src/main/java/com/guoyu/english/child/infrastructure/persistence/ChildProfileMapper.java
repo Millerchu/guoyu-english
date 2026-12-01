@@ -39,8 +39,9 @@ public interface ChildProfileMapper {
                    pending_timezone_effective_at, issued_through, created_at
             FROM child_profile
             WHERE id = #{id}
+            FOR SHARE
             """)
-    ChildProfileRow findById(long id);
+    ChildProfileRow findByIdForShare(long id);
 
     @Select("""
             SELECT id, family_id, nickname, age_band, daily_minutes, timezone_id,

@@ -3,7 +3,9 @@ package com.guoyu.english.sync;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -30,8 +32,9 @@ import com.guoyu.english.course.infrastructure.LessonLexemeRow;
 import com.guoyu.english.course.infrastructure.LessonQueryMapper;
 import com.guoyu.english.course.infrastructure.LessonStepRow;
 import com.guoyu.english.learning.api.TodayTaskResponse;
-import com.guoyu.english.learning.application.TodayTaskService;
+import com.guoyu.english.learning.application.DailyAssignmentService;
 import com.guoyu.english.learning.domain.DailyAssignmentSnapshot;
+import com.guoyu.english.learning.infrastructure.AssignmentIssuanceState;
 import com.guoyu.english.learning.infrastructure.DailyAssignmentMapper;
 import com.guoyu.english.learning.infrastructure.DailyAssignmentRow;
 import com.guoyu.english.reward.DailyRewards;
@@ -221,8 +224,9 @@ class S12SyncRulesTest {
         LessonQueryService lessonQueryService = new LessonQueryService(lessonQueryMapper);
 
         Instant now = Instant.parse("2026-12-01T02:00:00Z");
-        LocalDate day = now.atZone(ZoneId.of("Asia/Shanghai")).toLocalDate();
-        Map<Long, DailyAssignmentRow> rowsByChild = new HashMap<>();
+        ZoneId shanghai = ZoneId.of("Asia/Shanghai");
+        LocalDate day = now.atZone(shanghai).toLocalDate();
+        Map<Long, Map<LocalDate, DailyAssignmentRow>> rowsByChild = Map.of(5L, new HashMap<>(), 6L, new HashMap<>());
         DailyAssignmentSnapshot legacySnapshot = new DailyAssignmentSnapshot(
                 day,
                 "Asia/Shanghai",
@@ -231,8 +235,9 @@ class S12SyncRulesTest {
                 1,
                 List.of("step-listen", "step-speak", "step-recognize"),
                 lessonQueryService.getLesson("animals-001", 1));
-        rowsByChild.put(6L, new DailyAssignmentRow(
-                "task-6-20261201",
+        rowsByChild.get(6L).put(day, new DailyAssignmentRow(
+                "task-6-20261201", day, day.atStartOfDay(shanghai).toOffsetDateTime(),
+                day.plusDays(1).atStartOfDay(shanghai).toOffsetDateTime(), now.atOffset(ZoneOffset.UTC),
                 JSON.writeValueAsString(legacySnapshot),
                 "a".repeat(64)));
 
@@ -242,26 +247,30 @@ class S12SyncRulesTest {
                 new Class<?>[] {DailyAssignmentMapper.class},
                 (proxy, method, args) -> {
                     switch (method.getName()) {
-                        case "lockAuthorizedChildTimezoneVersion":
-                            return 1;
-                        case "find":
-                            return rowsByChild.get(args[0]);
+                        case "lockAuthorizedChild":
+                            return new AssignmentIssuanceState(1, null);
+                        case "listLearningDays":
+                            return List.copyOf(rowsByChild.get(args[0]).keySet());
+                        case "list":
+                            return List.of(rowsByChild.get(args[0]).get(args[1]));
                         case "insert": {
                             long child = (Long) args[1];
+                            LocalDate learningDay = (LocalDate) args[2];
                             String snapshotJson = (String) args[6];
                             insertedSnapshot.set(snapshotJson);
-                            rowsByChild.putIfAbsent(child, new DailyAssignmentRow(
-                                    (String) args[0],
-                                    snapshotJson,
-                                    "0".repeat(64)));
+                            rowsByChild.get(child).putIfAbsent(learningDay, new DailyAssignmentRow(
+                                    (String) args[0], learningDay, (OffsetDateTime) args[3],
+                                    (OffsetDateTime) args[4], (OffsetDateTime) args[5], snapshotJson, "0".repeat(64)));
                             return 1;
                         }
+                        case "advanceIssuedThrough":
+                            return 1;
                         default:
                             throw new UnsupportedOperationException("Unexpected DailyAssignmentMapper call: " + method.getName());
                     }
                 });
 
-        TodayTaskService taskService = new TodayTaskService(
+        DailyAssignmentService taskService = new DailyAssignmentService(
                 authenticator, assignmentMapper, lessonQueryService, () -> now, JSON);
 
         TodayTaskResponse response = taskService.getToday("Bearer " + rawToken, 5L);

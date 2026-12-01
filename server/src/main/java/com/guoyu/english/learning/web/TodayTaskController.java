@@ -9,32 +9,27 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.guoyu.english.common.api.ApiCode;
-import com.guoyu.english.common.api.ApiException;
 import com.guoyu.english.common.api.ApiResponse;
 import com.guoyu.english.common.api.ApiResponses;
 import com.guoyu.english.learning.api.TodayTaskResponse;
-import com.guoyu.english.learning.application.TodayTaskService;
+import com.guoyu.english.learning.application.DailyAssignmentService;
 
 /** 首页的今日任务入口。 */
 @RestController
 @RequestMapping("/api/v1/home")
 public class TodayTaskController {
 
-    private final TodayTaskService todayTaskService;
+    private final DailyAssignmentService dailyAssignmentService;
 
-    public TodayTaskController(TodayTaskService todayTaskService) {
-        this.todayTaskService = todayTaskService;
+    public TodayTaskController(DailyAssignmentService dailyAssignmentService) {
+        this.dailyAssignmentService = dailyAssignmentService;
     }
 
     @GetMapping("/today")
     public ResponseEntity<ApiResponse<TodayTaskResponse>> today(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestParam("childId") long childId) {
-        if (childId < 1) {
-            throw new ApiException(ApiCode.INVALID_ARGUMENT, ApiCode.INVALID_ARGUMENT.name());
-        }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(ApiResponses.ok(todayTaskService.getToday(authorization, childId)));
+                .body(ApiResponses.ok(dailyAssignmentService.getToday(authorization, childId)));
     }
 }

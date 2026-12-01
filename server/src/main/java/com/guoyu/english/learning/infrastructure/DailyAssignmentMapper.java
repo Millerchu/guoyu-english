@@ -2,19 +2,21 @@ package com.guoyu.english.learning.infrastructure;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 /** 按儿童串行发行任务，已有快照只读。 */
 @Mapper
 public interface DailyAssignmentMapper {
 
     @Select("""
-            SELECT child.timezone_version
+            SELECT child.timezone_version, child.issued_through
             FROM child_profile child
             JOIN device_child_binding binding ON binding.child_id = child.id
             WHERE child.id = #{childId}
@@ -22,15 +24,33 @@ public interface DailyAssignmentMapper {
               AND binding.device_id = #{deviceId}
             FOR NO KEY UPDATE OF child
             """)
-    Integer lockAuthorizedChildTimezoneVersion(@Param("childId") long childId,
+    AssignmentIssuanceState lockAuthorizedChild(@Param("childId") long childId,
             @Param("familyId") long familyId, @Param("deviceId") UUID deviceId);
 
     @Select("""
-            SELECT task_id, CAST(snapshot_json AS text) AS snapshot_json, snapshot_hash
+            SELECT learning_day
             FROM daily_assignment
-            WHERE child_id = #{childId} AND learning_day = #{learningDay}
+            WHERE child_id = #{childId} AND learning_day BETWEEN #{from} AND #{through}
             """)
-    DailyAssignmentRow find(@Param("childId") long childId, @Param("learningDay") LocalDate learningDay);
+    List<LocalDate> listLearningDays(@Param("childId") long childId, @Param("from") LocalDate from,
+            @Param("through") LocalDate through);
+
+    @Select("""
+            SELECT task_id, learning_day, active_from, active_until, issued_at,
+                   CAST(snapshot_json AS text) AS snapshot_json, snapshot_hash
+            FROM daily_assignment
+            WHERE child_id = #{childId} AND learning_day BETWEEN #{from} AND #{through}
+            ORDER BY learning_day
+            """)
+    List<DailyAssignmentRow> list(@Param("childId") long childId, @Param("from") LocalDate from,
+            @Param("through") LocalDate through);
+
+    @Update("""
+            UPDATE child_profile
+            SET issued_through = #{through}
+            WHERE id = #{childId} AND (issued_through IS NULL OR issued_through < #{through})
+            """)
+    int advanceIssuedThrough(@Param("childId") long childId, @Param("through") LocalDate through);
 
     @Insert("""
             INSERT INTO daily_assignment (
