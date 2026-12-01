@@ -27,6 +27,8 @@ public class SyncService {
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final Set<String> STEP_FINISHED_STEPS = Set.of(
             "step-listen", "step-speak", "step-recognize", "step-read");
+    private static final String STEP_SPEAK = "step-speak";
+    private static final String STEP_SKIPPED = "STEP_SKIPPED";
     private static final String STEP_GAME = "step-game";
     private static final String CONTEXT_COURSE = "COURSE";
     private final SyncMapper mapper;
@@ -101,7 +103,18 @@ public class SyncService {
                 event.stepId(), event.targetId(), hash) == 0) {
             return duplicate(event, epoch, id, hash, mapper.hash(id));
         }
-        rewards.apply(child, day, id, event.stepId(), event.targetId(), epoch, now.atZone(SHANGHAI).toLocalDate().minusDays(30));
+        boolean skipped = STEP_SKIPPED.equals(event.eventType());
+        if (skipped) {
+            mapper.change(child, "daily_speak_skip:" + child + ":" + day + ":" + event.targetId(),
+                    json.createObjectNode()
+                            .put("eventId", id.toString())
+                            .put("learningDay", day.toString())
+                            .put("targetId", event.targetId())
+                            .put("reason", event.reason().name())
+                            .toString());
+        }
+        rewards.apply(child, day, id, event.stepId(), event.targetId(), !skipped, epoch,
+                now.atZone(SHANGHAI).toLocalDate().minusDays(30));
         long cursor = mapper.lastSeq(child);
         mapper.settle(id, cursor);
         return confirmed(event, epoch, cursor, "ACCEPTED");
@@ -145,6 +158,13 @@ public class SyncService {
         if (event.targetId() != null && !event.targetId().matches("[A-Za-z0-9._:-]{1,80}")) {
             return false;
         }
+        if (STEP_SKIPPED.equals(event.eventType())) {
+            return STEP_SPEAK.equals(event.stepId()) && event.targetId() != null && event.reason() != null
+                    && (event.context() == null || CONTEXT_COURSE.equals(event.context()));
+        }
+        if (event.reason() != null) {
+            return false;
+        }
         if ("STEP_FINISHED".equals(event.eventType())) {
             return STEP_FINISHED_STEPS.contains(event.stepId())
                     && (event.context() == null || CONTEXT_COURSE.equals(event.context()));
@@ -161,14 +181,14 @@ public class SyncService {
         if ("STEP_FINISHED".equals(event.eventType()) && event.context() == null) {
             return Digests.sha256Hex(base);
         }
-        return Digests.sha256Hex(base + "|" + event.eventType() + "|"
-                + (event.context() == null ? "" : event.context()));
+        String typed = base + "|" + event.eventType() + "|" + (event.context() == null ? "" : event.context());
+        return Digests.sha256Hex(event.reason() == null ? typed : typed + "|" + event.reason().name());
     }
 
     private boolean isValidTarget(PushEvent event) {
         String stepId = event.stepId();
         String targetId = event.targetId();
-        if ("step-speak".equals(stepId) || "step-read".equals(stepId)) {
+        if (STEP_SPEAK.equals(stepId) || "step-read".equals(stepId)) {
             return targetId != null && mapper.sentenceTarget(stepId, targetId);
         }
         if (STEP_GAME.equals(stepId)) {
@@ -182,9 +202,12 @@ public class SyncService {
     }
 
     private static List<GrantOutcome> grantOutcomes(PushEvent event) {
+        if (STEP_SKIPPED.equals(event.eventType())) {
+            return List.of();
+        }
         LocalDate day = event.occurredAt().atZone(SHANGHAI).toLocalDate();
         String prefix = event.childId() + ":" + day + ":";
-        if ("step-speak".equals(event.stepId())) {
+        if (STEP_SPEAK.equals(event.stepId())) {
             return List.of(new GrantOutcome(prefix + "SPEAK_STAR:" + event.targetId(), "CONFIRMED", 1));
         }
         if ("step-read".equals(event.stepId())) {

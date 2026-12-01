@@ -3,6 +3,7 @@ import type {
   LearningContext,
   LearningEventType,
   LearningStepId,
+  MicrophoneSkipReason,
   OutboxAckResult,
   SyncChange,
 } from "../repositories/types";
@@ -45,6 +46,7 @@ export interface SyncPushEvent {
   readonly stepId: LearningStepId;
   readonly targetId?: string;
   readonly context?: LearningContext;
+  readonly reason?: MicrophoneSkipReason;
 }
 
 export interface SyncPushRequest {

@@ -10,7 +10,7 @@
 - 已有首页 `src/pages/index/index`、设备配对页 `src/pages/device/pair`、动物课学习页（`src/pages/learn/listen`、`speak`、`recognize`、`read`、`game`、`complete`）、儿童复用组件（`src/components/`）、媒体播放与录音适配（`src/media/`）、学习流程与状态（`src/learning/`、`src/stores/`）以及 `src/styles/tokens.css`。
 - `src/repositories/` 已实现共享契约里的五个方法。H5 使用 IndexedDB，Android 使用同一接口的 SQLite。失败反馈的 `saved` 固定为 `false`。不要用空列表或空课程表示已经保存。读失败必须拒绝，不能返回空队列。
 - Android 应用 ID 已写为 `com.guoyu.english`，`minSdkVersion` 为 26。SQLite 与原生录音适配没有 APK，也没有真机结果。`ANDROID_SQLITE_DEVICE_VERIFIED` 与 `ANDROID_AUDIO_DEVICE_VERIFIED` 保持 `false`。
-- S11 接入设备配对、今日任务、端云同步与服务端奖励回显。麦克风不可用时的跳过规则留待 S13。存储、outbox 和同步 HTTP 在 `src/repositories/`、`src/sync/`、`src/api/`。
+- S11 接入设备配对、今日任务、端云同步与服务端奖励回显。S13 实现「跟我说」在录音不可用时的跳过和补录。存储、outbox 和同步 HTTP 在 `src/repositories/`、`src/sync/`、`src/api/`。
 
 | 目标路径 | 职责 |
 | --- | --- |

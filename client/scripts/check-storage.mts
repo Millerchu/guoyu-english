@@ -312,6 +312,43 @@ for (const kind of ["indexeddb", "sqlite", "android"] as const) {
         assert.equal(listed[0]?.context, "COURSE");
       });
     });
+
+    test("跳过录音的进度和原因随 outbox 一起写入，确认后仍可补录", async () => {
+      await withKind(kind, async (session) => {
+        const skip = {
+          ...speak,
+          eventId: fixtureId(34),
+          eventType: "STEP_SKIPPED",
+          reason: "MIC_PERMISSION_DENIED",
+        } as const;
+        session.db.armWriteFault(2);
+        await assert.rejects(() => session.repository.saveLearningAction(skip), LearningActionNotSavedError);
+        const day = "2026-10-31";
+        assert.deepEqual((await session.repository.readTaskActivity(skip.childId, day)).items, []);
+        assert.deepEqual(await session.repository.listOutbox(10), []);
+
+        await session.repository.saveLearningAction(skip);
+        await session.reopen();
+        const pending = await session.repository.listOutbox(10);
+        assert.deepEqual(pending, [skip]);
+        const [batch] = splitSyncPushRequests(pending, "epoch-13");
+        assert.deepEqual(JSON.parse(encodeSyncPushRequest(batch)).events, [skip]);
+        assert.equal((await session.repository.readTaskActivity(skip.childId, day)).estimatedStars, 0);
+
+        await session.repository.ackOutbox(skip.eventId, "ACCEPTED");
+        await session.reopen();
+        const activity = await session.repository.readTaskActivity(skip.childId, day);
+        assert.deepEqual(activity.items, [{ stepId: skip.stepId, targetId: skip.targetId, eventType: "STEP_SKIPPED" }]);
+        assert.equal(activity.pendingOutboxCount, 0);
+        await assert.rejects(() => session.repository.saveLearningAction({ ...skip, reason: "MIC_UNAVAILABLE" }),
+          EventIdReusedError);
+
+        await session.repository.saveLearningAction(speak);
+        const supplemented = await session.repository.readTaskActivity(skip.childId, day);
+        assert.deepEqual(supplemented.items, [{ stepId: speak.stepId, targetId: speak.targetId }]);
+        assert.equal(supplemented.estimatedStars, 1);
+      });
+    });
   });
 }
 

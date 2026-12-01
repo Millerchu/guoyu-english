@@ -18,6 +18,7 @@ function encodeEvent(event: SyncPushEvent): SyncPushEvent {
     stepId: event.stepId,
     ...(event.targetId !== undefined ? { targetId: event.targetId } : {}),
     ...(event.context !== undefined ? { context: event.context } : {}),
+    ...(event.reason !== undefined ? { reason: event.reason } : {}),
   };
   return encoded;
 }

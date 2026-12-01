@@ -21,10 +21,13 @@ public class DailyRewards {
         this.json = json;
     }
 
-    public void apply(long child, LocalDate day, UUID id, String step, String target, String epoch, LocalDate since) {
+    public void apply(long child, LocalDate day, UUID id, String step, String target, boolean awardSpeakStar,
+            String epoch, LocalDate since) {
         String prefix = child + ":" + day + ":";
         if ("step-speak".equals(step)) {
-            grantStar(child, day, id, prefix + "SPEAK_STAR:" + target, epoch, since);
+            if (awardSpeakStar) {
+                grantStar(child, day, id, prefix + "SPEAK_STAR:" + target, epoch, since);
+            }
             if (!mapper.allSentencesDone(child, day, step)) {
                 return;
             }

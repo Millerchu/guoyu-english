@@ -81,7 +81,7 @@
         </view>
 
         <view v-else-if="isCurrentCompleted" class="completed-row" data-testid="speak-done-badge">
-          <text class="completed-text">已完成本句跟读</text>
+          <text class="completed-text">{{ isCurrentSkipped ? "已听完示范" : "已完成本句跟读" }}</text>
           <view
             class="rerecord-pill"
             role="button"
@@ -89,11 +89,11 @@
             data-testid="speak-rerecord-btn"
             @click="onStartRecording"
           >
-            <text class="rerecord-pill-text">再录一次</text>
+            <text class="rerecord-pill-text">{{ isCurrentSkipped ? "补录这一句" : "再录一次" }}</text>
           </view>
         </view>
 
-        <text v-else class="record-limit-hint">点下面按钮开启录音，单次最多 {{ maxSeconds }} 秒</text>
+        <text v-else-if="!recorderFailure" class="record-limit-hint">点下面按钮开启录音，单次最多 {{ maxSeconds }} 秒</text>
       </view>
 
       <view
@@ -103,7 +103,17 @@
         data-testid="recorder-error-banner"
       >
         <text class="recorder-alert-title">{{ failureTitle }}</text>
-        <text class="recorder-alert-text">{{ recorderFailure.message }}</text>
+        <text class="recorder-alert-text">{{ failureMessage }}</text>
+        <button
+          v-if="skipReason"
+          class="record-skip-btn"
+          :disabled="isSaving"
+          data-testid="speak-skip-btn"
+          @click="onSkipRecording"
+        >这次先听一听</button>
+        <text v-else-if="!isCurrentCompleted && !currentClip" class="recorder-alert-text">
+          听完这句示范，就可以继续学习。
+        </text>
       </view>
 
       <view v-if="audioError" class="audio-warning" data-testid="speak-audio-error">
@@ -128,15 +138,15 @@
           v-else-if="isCurrentCompleted"
           :label="nextButtonLabel"
           :variant="allSpeakDone ? 'success' : 'primary'"
-          :disabled="isSaving"
+          :disabled="isSaving || isRequestingMicrophone"
           test-id="speak-next-btn"
           @click="onAdvance"
         />
         <PrimaryCandyButton
           v-else
-          :label="recorderFailure ? '重试录音' : '开始录音'"
+          :label="isRequestingMicrophone ? '正在开启麦克风…' : recorderFailure ? '重试录音' : '开始录音'"
           variant="primary"
-          :disabled="isSaving"
+          :disabled="isSaving || isRequestingMicrophone"
           :loading="isSaving"
           test-id="speak-record-btn"
           @click="onStartRecording"
@@ -147,7 +157,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import LessonProgressHeader from "../../components/LessonProgressHeader.vue";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
@@ -158,11 +168,13 @@ import {
   MAX_RECORDING_SECONDS,
   createAudioPlayer,
   createVoiceRecorder,
+  failureForCode,
   preloadResolvedMediaUrls,
   resolveMediaUrl,
   type RecordedClip,
   type RecordingFailure,
 } from "../../media";
+import type { MicrophoneSkipReason } from "../../repositories/types";
 import { useLearningStore } from "../../stores/learning";
 
 const store = useLearningStore();
@@ -171,15 +183,19 @@ const recorder = createVoiceRecorder();
 
 const maxSeconds = MAX_RECORDING_SECONDS;
 const currentIndex = ref(0);
-const initializedIndex = ref(false);
 const mediaUrls = ref<Readonly<Record<string, string>>>({});
 const isPlayingDemo = ref(false);
 const isPlayingClip = ref(false);
+const isRequestingMicrophone = ref(false);
 const isRecording = ref(false);
 const elapsedMs = ref(0);
 const audioError = ref<string | null>(null);
 const recorderFailure = ref<RecordingFailure | null>(null);
 const clipsBySentence = ref<Record<string, RecordedClip>>({});
+const heardDemoKeys = ref(new Set<string>());
+const pendingSave = ref<{ taskId: string; sentenceId: string; reason?: MicrophoneSkipReason } | null>(null);
+let playbackAttempt = 0;
+let recordingAttempt = 0;
 
 const sentences = computed(() => store.progress?.lesson.sentences ?? []);
 const completedIds = computed(() => store.progress?.speakCompletedIds ?? []);
@@ -204,6 +220,26 @@ const currentImageUrl = computed(() => {
 const isCurrentCompleted = computed(() => {
   const item = currentSentence.value;
   return item ? completedIds.value.includes(item.sentenceId) : false;
+});
+const isCurrentSkipped = computed(() => {
+  const item = currentSentence.value;
+  return item ? store.progress?.speakSkippedIds.includes(item.sentenceId) ?? false : false;
+});
+
+const currentDemoKey = computed(() => {
+  const task = store.progress?.task;
+  const item = currentSentence.value;
+  return task && item ? `${task.taskId}:${item.sentenceId}` : null;
+});
+
+const skipReason = computed<MicrophoneSkipReason | null>(() => {
+  const failure = recorderFailure.value;
+  const demoKey = currentDemoKey.value;
+  if (!failure || isCurrentCompleted.value || currentClip.value || isRecording.value
+      || isRequestingMicrophone.value || demoKey === null || !heardDemoKeys.value.has(demoKey)) {
+    return null;
+  }
+  return failure.code === "PERMISSION_DENIED" ? "MIC_PERMISSION_DENIED" : "MIC_UNAVAILABLE";
 });
 
 const allSpeakDone = computed(() => store.progress?.steps["step-speak"].completed ?? false);
@@ -238,6 +274,9 @@ const failureTitle = computed(() => {
   }
   return "暂时无法录音";
 });
+const failureMessage = computed(() => recorderFailure.value?.code === "PERMISSION_DENIED"
+  ? "请在设置中允许使用麦克风，然后重试。"
+  : recorderFailure.value?.message);
 
 const nextButtonLabel = computed(() => {
   if (allSpeakDone.value) {
@@ -252,6 +291,7 @@ function formatSeconds(ms: number): string {
 }
 
 function stopPlayback(): void {
+  playbackAttempt += 1;
   isPlayingDemo.value = false;
   isPlayingClip.value = false;
   player.stop();
@@ -259,11 +299,15 @@ function stopPlayback(): void {
 
 function releaseAllResources(): void {
   stopPlayback();
+  recordingAttempt += 1;
+  isRequestingMicrophone.value = false;
   isRecording.value = false;
   elapsedMs.value = 0;
   player.dispose();
   recorder.dispose();
   clipsBySentence.value = {};
+  heardDemoKeys.value.clear();
+  recorderFailure.value = null;
 }
 
 function handlePageHide(): void {
@@ -297,15 +341,17 @@ async function initPage(): Promise<void> {
     }
   }
   mediaUrls.value = await preloadResolvedMediaUrls(Array.from(keys));
-
-  if (!initializedIndex.value) {
-    const firstPending = state.lesson.sentences.findIndex(
-      (item) => !state.speakCompletedIds.includes(item.sentenceId),
-    );
-    currentIndex.value = firstPending >= 0 ? firstPending : 0;
-    initializedIndex.value = true;
-  }
 }
+
+watch(() => store.progress?.task.taskId, () => {
+  const state = store.progress;
+  if (!state) {
+    return;
+  }
+  const firstPending = state.lesson.sentences.findIndex((item) => !state.speakCompletedIds.includes(item.sentenceId));
+  const firstSkipped = state.lesson.sentences.findIndex((item) => item.sentenceId === state.speakSkippedIds[0]);
+  currentIndex.value = firstPending >= 0 ? firstPending : Math.max(0, firstSkipped);
+}, { immediate: true });
 
 onMounted(() => {
   if (typeof window !== "undefined") {
@@ -334,23 +380,26 @@ onBeforeUnmount(() => {
 });
 
 function selectIndex(index: number): void {
-  if (index < 0 || index >= sentences.value.length || isSaving.value) {
+  if (index < 0 || index >= sentences.value.length || isSaving.value || isRequestingMicrophone.value) {
     return;
   }
   stopPlayback();
   if (isRecording.value) {
+    recordingAttempt += 1;
     recorder.cancel();
     isRecording.value = false;
     elapsedMs.value = 0;
   }
   audioError.value = null;
+  pendingSave.value = null;
   store.clearSaveError();
   currentIndex.value = index;
 }
 
 async function onPlayDemo(): Promise<void> {
   const item = currentSentence.value;
-  if (!item || isRecording.value) {
+  const demoKey = currentDemoKey.value;
+  if (!item || demoKey === null || isRecording.value || isRequestingMicrophone.value) {
     return;
   }
   if (isPlayingDemo.value) {
@@ -358,14 +407,21 @@ async function onPlayDemo(): Promise<void> {
     return;
   }
   stopPlayback();
+  const attempt = playbackAttempt;
   audioError.value = null;
   const audioUrl = mediaUrls.value[item.audioKey] ?? (await resolveMediaUrl(item.audioKey));
+  if (attempt !== playbackAttempt || demoKey !== currentDemoKey.value) {
+    return;
+  }
   await player.play(audioUrl, {
     onPlay: () => {
       isPlayingDemo.value = true;
     },
     onEnded: () => {
       isPlayingDemo.value = false;
+      if (!audioError.value && demoKey === currentDemoKey.value) {
+        heardDemoKeys.value.add(demoKey);
+      }
     },
     onError: (message) => {
       isPlayingDemo.value = false;
@@ -376,7 +432,7 @@ async function onPlayDemo(): Promise<void> {
 
 async function onTogglePlayback(): Promise<void> {
   const clip = currentClip.value;
-  if (!clip || isRecording.value) {
+  if (!clip || isRecording.value || isRequestingMicrophone.value) {
     return;
   }
   if (isPlayingClip.value) {
@@ -399,17 +455,38 @@ async function onTogglePlayback(): Promise<void> {
   });
 }
 
-async function persistSentence(sentenceId: string): Promise<void> {
-  await store.saveItem("step-speak", sentenceId);
+async function persistSentence(sentenceId: string, reason?: MicrophoneSkipReason): Promise<void> {
+  const taskId = store.progress?.task.taskId;
+  if (!taskId) {
+    return;
+  }
+  pendingSave.value = { taskId, sentenceId, reason };
+  const outcome = reason
+    ? await store.skipSpeakSentence(sentenceId, reason)
+    : await store.saveItem("step-speak", sentenceId);
+  if (outcome.saved) {
+    pendingSave.value = null;
+  }
+}
+
+async function onSkipRecording(): Promise<void> {
+  const item = currentSentence.value;
+  const reason = skipReason.value;
+  if (!item || !reason || isSaving.value) {
+    return;
+  }
+  stopPlayback();
+  await persistSentence(item.sentenceId, reason);
 }
 
 async function onStartRecording(): Promise<void> {
   const item = currentSentence.value;
-  if (!item || isRecording.value || isSaving.value) {
+  if (!item || isRecording.value || isRequestingMicrophone.value || isSaving.value) {
     return;
   }
   stopPlayback();
   audioError.value = null;
+  pendingSave.value = null;
   store.clearSaveError();
   recorderFailure.value = null;
 
@@ -420,27 +497,48 @@ async function onStartRecording(): Promise<void> {
   }
 
   elapsedMs.value = 0;
-  const targetSentenceId = item.sentenceId;
-  await recorder.start({
-    onTick: (ms) => {
-      isRecording.value = true;
-      elapsedMs.value = ms;
-    },
-    onComplete: (clip) => {
-      isRecording.value = false;
-      elapsedMs.value = clip.durationMs;
-      clipsBySentence.value = {
-        ...clipsBySentence.value,
-        [targetSentenceId]: clip,
-      };
-      void persistSentence(targetSentenceId);
-    },
-    onError: (failure) => {
-      isRecording.value = false;
-      elapsedMs.value = 0;
-      recorderFailure.value = failure;
-    },
-  });
+  isRequestingMicrophone.value = true;
+  const attempt = ++recordingAttempt;
+  const demoKey = currentDemoKey.value;
+  const isCurrentAttempt = () => attempt === recordingAttempt && demoKey === currentDemoKey.value;
+  const onError = (failure: RecordingFailure) => {
+    if (!isCurrentAttempt()) {
+      return;
+    }
+    isRecording.value = false;
+    elapsedMs.value = 0;
+    recorderFailure.value = failure;
+  };
+  try {
+    await recorder.start({
+      onTick: (ms) => {
+        if (isCurrentAttempt() && !recorderFailure.value) {
+          isRecording.value = true;
+          elapsedMs.value = ms;
+        }
+      },
+      onComplete: (clip) => {
+        if (!isCurrentAttempt() || recorderFailure.value) {
+          return;
+        }
+        if (!clip.url) {
+          onError(failureForCode("RECORDING_ERROR"));
+          return;
+        }
+        isRecording.value = false;
+        elapsedMs.value = clip.durationMs;
+        clipsBySentence.value = { ...clipsBySentence.value, [item.sentenceId]: clip };
+        void persistSentence(item.sentenceId);
+      },
+      onError,
+    });
+  } catch {
+    onError(failureForCode("RECORDING_ERROR"));
+  } finally {
+    if (attempt === recordingAttempt) {
+      isRequestingMicrophone.value = false;
+    }
+  }
 }
 
 function onStopRecording(): void {
@@ -451,17 +549,19 @@ function onStopRecording(): void {
 }
 
 async function onRetrySave(): Promise<void> {
-  const item = currentSentence.value;
-  if (!item || isSaving.value) {
+  const draft = pendingSave.value;
+  if (!draft || draft.taskId !== store.progress?.task.taskId
+      || draft.sentenceId !== currentSentence.value?.sentenceId || isSaving.value) {
     return;
   }
-  await persistSentence(item.sentenceId);
+  await persistSentence(draft.sentenceId, draft.reason);
 }
 
 function onAdvance(): void {
   stopPlayback();
   audioError.value = null;
   store.clearSaveError();
+  pendingSave.value = null;
 
   if (allSpeakDone.value) {
     releaseAllResources();
@@ -752,6 +852,24 @@ function goHome(): void {
   color: var(--gy-color-ink);
   font-size: 15px;
   line-height: 1.5;
+}
+
+.record-skip-btn {
+  align-self: flex-start;
+  min-height: 48px;
+  margin: 4px 0 0;
+  padding: 0 18px;
+  border: 1px solid var(--gy-color-border);
+  border-radius: var(--gy-radius-pill);
+  background: var(--gy-color-surface);
+  color: var(--gy-color-ink);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 46px;
+}
+
+.record-skip-btn::after {
+  border: none;
 }
 
 .audio-warning {

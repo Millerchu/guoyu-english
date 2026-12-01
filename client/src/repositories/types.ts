@@ -10,9 +10,11 @@ export type LearningStepId =
   | "step-read"
   | "step-game";
 
-export type LearningEventType = "STEP_FINISHED" | "GAME_FINISHED";
+export type LearningEventType = "STEP_FINISHED" | "STEP_SKIPPED" | "GAME_FINISHED";
 
 export type LearningContext = "COURSE";
+
+export type MicrophoneSkipReason = "MIC_PERMISSION_DENIED" | "MIC_UNAVAILABLE";
 
 export interface LearningAction {
   readonly childId: number;
@@ -22,6 +24,7 @@ export interface LearningAction {
   readonly stepId: LearningStepId;
   readonly targetId?: string;
   readonly context?: LearningContext;
+  readonly reason?: MicrophoneSkipReason;
 }
 
 export interface EventSettlement {
@@ -44,6 +47,7 @@ export interface OutboxEntry {
   readonly stepId: LearningStepId;
   readonly targetId?: string;
   readonly context?: LearningContext;
+  readonly reason?: MicrophoneSkipReason;
 }
 
 /**
@@ -69,8 +73,14 @@ export interface LearningRepository {
   getLesson(lessonId: string, version: number): Promise<LessonSnapshot>;
 }
 
+export interface TaskActivityItem {
+  readonly stepId: LearningStepId;
+  readonly targetId: string | null;
+  readonly eventType?: "STEP_SKIPPED";
+}
+
 export interface TaskActivity {
-  readonly items: readonly { readonly stepId: LearningStepId; readonly targetId: string | null }[];
+  readonly items: readonly TaskActivityItem[];
   readonly pendingOutboxCount: number;
   readonly rejectedOutboxCount: number;
   readonly confirmedStars: number;

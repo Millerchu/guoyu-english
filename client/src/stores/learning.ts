@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { learningRepository } from "../repositories/platform";
-import type { LearningStepId } from "../repositories/types";
+import type { LearningStepId, MicrophoneSkipReason } from "../repositories/types";
 import { readCurrentDayTask } from "../learning/device-session";
 import {
   createLearningFlowController,
@@ -43,14 +43,14 @@ export const useLearningStore = defineStore("learning", () => {
     }
   }
 
-  async function saveItem(
-    stepId: "step-listen" | "step-speak" | "step-recognize" | "step-read",
+  async function saveTarget(
     targetId: string,
+    save: (taskId: string) => Promise<SaveActionOutcome>,
   ): Promise<SaveActionOutcome> {
     savingTargetId.value = targetId;
     saveErrorMessage.value = null;
     try {
-      const outcome = await controller.recordItemCompleted(stepId, targetId, progress.value?.task.taskId ?? "");
+      const outcome = await save(progress.value?.task.taskId ?? "");
       if (outcome.saved) {
         progress.value = outcome.progress;
       } else {
@@ -62,21 +62,17 @@ export const useLearningStore = defineStore("learning", () => {
     }
   }
 
-  async function saveCourseGame(): Promise<SaveActionOutcome> {
+  function saveItem(stepId: Exclude<LearningStepId, "step-game">, targetId: string): Promise<SaveActionOutcome> {
+    return saveTarget(targetId, (taskId) => controller.recordItemCompleted(stepId, targetId, taskId));
+  }
+
+  function skipSpeakSentence(targetId: string, reason: MicrophoneSkipReason): Promise<SaveActionOutcome> {
+    return saveTarget(targetId, (taskId) => controller.recordSpeakSkipped(targetId, reason, taskId));
+  }
+
+  function saveCourseGame(): Promise<SaveActionOutcome> {
     const targetId = progress.value?.lesson.lessonId ?? "animals-001";
-    savingTargetId.value = targetId;
-    saveErrorMessage.value = null;
-    try {
-      const outcome = await controller.recordCourseGameCompleted(progress.value?.task.taskId ?? "");
-      if (outcome.saved) {
-        progress.value = outcome.progress;
-      } else {
-        saveErrorMessage.value = outcome.message;
-      }
-      return outcome;
-    } finally {
-      savingTargetId.value = null;
-    }
+    return saveTarget(targetId, controller.recordCourseGameCompleted);
   }
 
   function clearSaveError(): void {
@@ -107,6 +103,7 @@ export const useLearningStore = defineStore("learning", () => {
     nextRoute,
     refresh,
     saveItem,
+    skipSpeakSentence,
     saveCourseGame,
     clearSaveError,
     routeAfter,
