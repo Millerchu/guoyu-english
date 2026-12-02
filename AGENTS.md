@@ -22,6 +22,7 @@
 - S12 已在主干实现读一句、课程小游戏及五步新任务，兼容旧三步任务。S13 实现「跟我说」录音不可用时的跳过和补录，分支状态见路线图。
 - S14 实现建档和首次领取时冻结七天任务，绑定设备可批量领取快照。学习日沿用上海时区，客户端仍通过今日任务入口学习。
 - S15 提供动物课版本化资源包目录与文件清单。H5 校验完整资源包后切换播放缓存。
+- S20 的私有录音上传默认关闭，删除控制卷独立于录音数据卷。S21 提供本机可验证的 [备份脚本](deploy/backup/README.md)，家庭 NAS 和实际恢复待验收，合并状态见路线图。
 - 当前设计选型：uni-app + Vue 3 + TypeScript；Java 17 + Spring Boot 3.x 模块化单体；PostgreSQL 16+；Flyway；Docker Compose。具体依赖与工具版本须在脚手架中锁定，不能从其他项目照搬 Java 8、JDK 21、Node 22 或其他版本要求。
 - 不主动引入微服务拆分、Nacos、Seata、Redis、消息队列等额外基础设施；新增依赖先判断现有单体和数据库是否足够。
 - 正式设计文件实际位于 [docs/设计文档/guoyu-english-detailed-design-v1.9.docx](docs/设计文档/guoyu-english-detailed-design-v1.9.docx)。V1.9 是当前设计版本，不代表应用已经发布。V1.7 与 V1.8 只作归档。

@@ -1,6 +1,6 @@
 # deploy/ — 本机 Compose 与家庭局域网入口
 
-S03 提供一套可检查的 Docker Compose：PostgreSQL 16、Spring Boot 服务端、Nginx 上的 H5 入口。家庭 NAS、可信 HTTPS、录音、备份和恢复都还没有验收。
+S03 提供一套可检查的 Docker Compose：PostgreSQL 16、Spring Boot 服务端、Nginx 上的 H5 入口。家庭 NAS、可信 HTTPS 和恢复尚未验收。
 
 操作步骤和健康检查示例见 [开发指南](../docs/development.md)。本文件说明这些文件实际做什么、哪些端口开着、哪些事情不能做。
 
@@ -12,10 +12,9 @@ S03 提供一套可检查的 Docker Compose：PostgreSQL 16、Spring Boot 服务
 | [.env.example](.env.example) | 变量名和 `CHANGE_ME` 占位符。复制成 `.env` 后本地修改，`.env` 不入库 |
 | [nginx/nginx.conf](nginx/nginx.conf) | H5、`/api/` 反代、`/media/` 只读素材 |
 | [postgres/init/01-app-role.sh](postgres/init/01-app-role.sh) | 首次初始化时创建服务端使用的数据库角色 |
+| [backup/backup.py](backup/backup.py) | 在本机 Compose 维护窗口生成并校验数据库、素材和私有录音备份 |
 | [../server/Dockerfile](../server/Dockerfile) | 服务端镜像 |
 | [../client/Dockerfile](../client/Dockerfile) | H5 镜像，构建时执行 `npm run build:h5` |
-
-`backup/` 还没有。每日备份是 S21，不在本目录提前加脚本。
 
 ## 容器
 
@@ -81,7 +80,9 @@ S20 的 Compose 给服务端挂载 `guoyu-recordings` 到 `/data/recordings`、`
 
 ## 备份与恢复
 
-还没有备份脚本。数据库、公开课程媒体与已授权私有录音需分别备份，独立保存最新删除控制。保留策略见 S21，恢复尚未验证。Flyway 不能自动倒回旧结构。
+S21 提供每日备份脚本。数据库、公开课程媒体和已授权私有录音在同一维护窗口备份，删除墓碑另存独立副本。默认保留 30 天。[执行和校验步骤](backup/README.md)
+
+恢复尚未验证，由 S22 处理。Flyway 不能自动倒回旧结构。
 
 ## 资源
 
