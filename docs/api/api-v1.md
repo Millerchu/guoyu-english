@@ -15,6 +15,8 @@
 | POST `/devices/pair` | 正文 `pairCode`、UUID `deviceId`、`platform`（`H5` 或 `ANDROID`） | `deviceId`、`deviceToken`、`childIds` |
 | GET `/parent/devices` | 家长令牌 | 设备摘要及绑定儿童 |
 | DELETE `/parent/devices/{deviceId}` | 家长令牌 | 撤销结果，重复撤销返回已撤销 |
+| GET `/parent/dashboard?childId=` | 家长令牌（`childId` 可选） | 家长今日概览：家庭 `streamEpoch`、儿童今日任务与完成状态、累计及今日已确认星星、S13 跳过录音及补录摘要、已绑定设备列表 |
+| GET `/learning/calendar?childId=&month=` | 设备令牌（须绑定该儿童）或同家庭家长令牌；`month` 格式 `YYYY-MM`，缺省按儿童档案时区取当月 | `childId`、`month`、`timezoneId`、`completedDays`、`completedDayCount` 与整月 `days` 数组 |
 | GET `/lessons/{lessonId}?version=` | 无，查询发布的指定课程版本 | 课程主题、词条、句子、步骤与媒体元数据 |
 | GET `/home/today?childId=` | 设备令牌，须绑定该儿童 | `taskId`、`lessonId`、`lessonVersion`、`learningDay`、`requiredStepIds`、`snapshotHash`、`snapshot`，以及初始 `stepProgress`、`confirmedStars`、`stickerGranted` |
 | GET `/learning/assignments?childId=&from=&days=` | 设备令牌，须绑定该儿童。`from` 默认今日，格式为 `YYYY-MM-DD`。`days` 默认 7，范围为 1–7 | `issuedThrough` 和按学习日升序排列的 `assignments` |
@@ -65,6 +67,11 @@ Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`�
 | `daily_step_progress:{childId}:{learningDay}:{stepId}` | `learningDay`、`stepId`、`completed`，回显已完成的步骤 |
 | `daily_speak_skip:{childId}:{learningDay}:{sentenceId}` | `eventId`、`learningDay`、`targetId`、`reason`，回显跳过的句子。同一句存在 `SPEAK_STAR` 时回显已跟读 |
 | `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
+
+## 家长今日概览与最小学习日历
+
+- `GET /api/v1/parent/dashboard` 仅接受有效的 15 分钟家长会话令牌（`pt.`），响应带 `Cache-Control: no-store`。可选查询参数 `childId` 须归属当前家长家庭，越权或无效参数返回 400 `INVALID_ARGUMENT`，对应设备已被撤销导致会话失效返回 401 `DEVICE_REVOKED`。接口返回 `familyId`、`selectedChildId`、`currentDeviceId`、`streamEpoch`、`children`（每项含 `learningDay`、`todayTaskIssued`、`taskId`、`todayCompleted`、`stickerGranted`、`requiredStepIds`、`completedStepIds`、`confirmedStarsTotal`、`todayConfirmedStars`、`todaySkippedSpeakCount`、`todayPendingSpeakSupplementCount`、`todaySpeakSkips`、`lastSyncCursor`、`lastEventOccurredAt`）以及 `devices`（复用 `/parent/devices` 摘要，不含任何令牌或 PIN）。
+- `GET /api/v1/learning/calendar?childId=&month=YYYY-MM` 支持绑定该儿童的活跃设备令牌或同家庭家长令牌，响应带 `Cache-Control: no-store`。完成日完全来自 `daily_checkin`（不提供独立签到接口），同一学习日多批完成事件只算 1 个完成日；`month` 缺省时按儿童档案 `timezone_id`（默认 `Asia/Shanghai`）计算当月，绝不使用服务器本地时区。响应一次性返回当月全部日期的 `days` 与升序去重的 `completedDays`、`completedDayCount`，不包含连续天数徽章或时长累计。
 
 ## 错误与重试
 

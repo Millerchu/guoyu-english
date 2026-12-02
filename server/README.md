@@ -68,6 +68,8 @@ com.guoyu.english
 | POST | `/api/v1/parent/sessions` | 设备令牌加 PIN 换 15 分钟家长会话。不返回设备令牌 |
 | GET | `/api/v1/parent/devices` | 家长会话。设备摘要，不含令牌 |
 | DELETE | `/api/v1/parent/devices/{deviceId}` | 家长会话撤销设备。重复调用仍然是已撤销。撤销后该设备令牌访问受保护接口返回 `DEVICE_REVOKED` |
+| GET | `/api/v1/parent/dashboard?childId=` | 家长会话。今日任务与完成状态、累计及今日确认星、S13 跟读跳过与补录明细、设备摘要（不含周月报与任何密钥） |
+| GET | `/api/v1/learning/calendar?childId=&month=YYYY-MM` | 绑定设备或同家庭家长会话。按儿童档案时区（默认 `Asia/Shanghai`）一次性返回整月 `daily_checkin` 完成日，无独立签到、连续徽章与时长统计 |
 
 示例：
 
@@ -128,9 +130,7 @@ Flyway 按版本执行同步账本、任务发行和资源包发布迁移。V6 �
 | GET | `/phonics/today` | 今日拼读任务 |
 | POST | `/games/{gameId}/submit` | 提交小游戏结果 |
 | GET | `/rewards/summary` | 星星余额、徽章 |
-| GET | `/learning/calendar?month=YYYY-MM` | 按月打卡状态 |
 | GET | `/learning/calendar/{date}` | 指定日期明细 |
-| GET | `/parent/dashboard` | 家长中心概览 |
 | GET | `/parent/reports/weekly` | 周报 |
 | GET | `/parent/reports/monthly?month=YYYY-MM` | 月报 |
 

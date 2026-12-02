@@ -24,3 +24,35 @@ export type {
   SyncPushRequest,
   SyncPushResponseData,
 } from "./sync-types";
+export {
+  createParentApi,
+  isClientOffline,
+  isParentSessionActive,
+  isValidParentPin,
+  ParentOfflineSessionError,
+  parseParentDashboard,
+  parseParentSession,
+  parseRevokeDeviceResult,
+} from "./parent";
+export type {
+  ParentDashboard,
+  ParentDashboardChild,
+  ParentDashboardSpeakSkip,
+  ParentDeviceSummary,
+  ParentSession,
+  RevokeDeviceResult,
+} from "./parent";
+export {
+  buildCalendarMonthGrid,
+  createLearningCalendarApi,
+  formatCalendarMonth,
+  formatCalendarMonthLabel,
+  isValidCalendarMonth,
+  parseLearningCalendarMonth,
+  shiftCalendarMonth,
+} from "./calendar";
+export type {
+  CalendarGridCell,
+  LearningCalendarDay,
+  LearningCalendarMonth,
+} from "./calendar";

@@ -47,6 +47,18 @@
 			"style": {
 				"navigationBarTitleText": "完成今日学习"
 			}
+		},
+		{
+			"path": "pages/calendar/index",
+			"style": {
+				"navigationBarTitleText": "学习日历"
+			}
+		},
+		{
+			"path": "pages/parent/index",
+			"style": {
+				"navigationBarTitleText": "家长中心"
+			}
 		}
 	],
 	"globalStyle": {

@@ -58,7 +58,7 @@ export function nativeServerOrigin(platform: DevicePlatform): string {
 const nativeRequest: FetchLike = (url, init) => new Promise((resolve, reject) => {
   uni.request({
     url,
-    method: init.method === "POST" ? "POST" : "GET",
+    method: init.method === "POST" ? "POST" : init.method === "DELETE" ? "DELETE" : "GET",
     header: { ...init.headers },
     data: init.body,
     dataType: "text",

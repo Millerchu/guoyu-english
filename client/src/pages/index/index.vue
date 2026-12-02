@@ -1,7 +1,19 @@
 <template>
   <view class="home-screen">
     <view class="home-task">
-      <text class="home-kicker">{{ kickerText }}</text>
+      <view
+        class="home-kicker-zone"
+        data-testid="parent-entry-trigger"
+        @longpress="revealParentEntry"
+        @touchstart="startParentHold"
+        @touchend="cancelParentHold"
+        @touchcancel="cancelParentHold"
+        @mousedown="startParentHold"
+        @mouseup="cancelParentHold"
+        @mouseleave="cancelParentHold"
+      >
+        <text class="home-kicker">{{ kickerText }}</text>
+      </view>
       <text class="home-title">{{ titleText }}</text>
 
       <view v-if="store.progress" class="home-steps" data-testid="home-step-list">
@@ -55,21 +67,43 @@
           :disabled="connection.syncing"
           @click="syncHome"
         />
+        <view
+          class="home-calendar-link"
+          data-testid="home-calendar-link"
+          @click="openCalendar"
+        >
+          <text class="home-calendar-text">查看本月学习日历</text>
+        </view>
+      </view>
+
+      <view
+        v-if="parentEntryVisible"
+        class="home-parent-reveal"
+        data-testid="parent-entry-reveal"
+      >
+        <text class="home-parent-reveal-link" data-testid="parent-entry-go" @click="openParentCenter">
+          进入家长中心（需 PIN 验证）
+        </text>
+        <text class="home-parent-reveal-hide" @click="hideParentEntry">收起</text>
       </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { computed, ref } from "vue";
+import { onHide, onShow } from "@dcloudio/uni-app";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import { STEP_ROUTES, STEP_TITLES } from "../../learning/animals-lesson";
 import { useConnectionStore } from "../../stores/connection";
 import { useLearningStore } from "../../stores/learning";
 
+const PARENT_LONG_PRESS_MS = 800;
+
 const store = useLearningStore();
 const connection = useConnectionStore();
+const parentEntryVisible = ref(false);
+let parentHoldTimer: ReturnType<typeof setTimeout> | undefined;
 const childLabels = computed(() => connection.childIds.map((_, index) => `儿童 ${index + 1}`));
 const selectedChildIndex = computed(() => Math.max(0, connection.childIds.findIndex((id) => id === connection.selectedChildId)));
 const startDisabled = computed(() => !store.progress && connection.syncing);
@@ -148,9 +182,51 @@ const buttonLabel = computed(() => {
 });
 
 onShow(() => {
+  parentEntryVisible.value = false;
+  cancelParentHold();
   void store.refresh();
   connection.start();
 });
+
+onHide(() => {
+  parentEntryVisible.value = false;
+  cancelParentHold();
+});
+
+function startParentHold(): void {
+  cancelParentHold();
+  parentHoldTimer = setTimeout(() => {
+    parentHoldTimer = undefined;
+    revealParentEntry();
+  }, PARENT_LONG_PRESS_MS);
+}
+
+function cancelParentHold(): void {
+  if (parentHoldTimer !== undefined) {
+    clearTimeout(parentHoldTimer);
+    parentHoldTimer = undefined;
+  }
+}
+
+function revealParentEntry(): void {
+  cancelParentHold();
+  parentEntryVisible.value = true;
+}
+
+function hideParentEntry(): void {
+  parentEntryVisible.value = false;
+}
+
+function openParentCenter(): void {
+  parentEntryVisible.value = false;
+  uni.navigateTo({ url: "/pages/parent/index" });
+}
+
+function openCalendar(): void {
+  const childId = connection.selectedChildId;
+  const query = childId !== null ? `?childId=${childId}` : "";
+  uni.navigateTo({ url: `/pages/calendar/index${query}` });
+}
 
 async function onStart(): Promise<void> {
   if (!connection.paired) {
@@ -198,6 +274,11 @@ function onSelectChild(event: { detail: { value: string | number } }): void {
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.home-kicker-zone {
+  padding: 4px 10px;
+  user-select: none;
 }
 
 .home-kicker {
@@ -357,5 +438,46 @@ function onSelectChild(event: { detail: { value: string | number } }): void {
 
 .home-sync-action {
   width: 100%;
+}
+
+.home-calendar-link {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+}
+
+.home-calendar-text {
+  color: var(--gy-color-muted);
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.home-parent-reveal {
+  width: 100%;
+  margin-top: 14px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: var(--gy-color-surface-soft);
+  border: 1px dashed var(--gy-color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.home-parent-reveal-link {
+  color: var(--gy-color-ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.home-parent-reveal-hide {
+  color: var(--gy-color-muted);
+  font-size: 13px;
 }
 </style>

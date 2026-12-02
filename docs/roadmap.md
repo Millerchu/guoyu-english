@@ -46,8 +46,8 @@
 | S13 | 麦克风失败时跳过 | 已合并 | [#12](https://github.com/Millerchu/guoyu-english/pull/12) | Codex | 2026-12-02 |
 | S14 | 冻结未来七天任务 | 已合并 | [#13](https://github.com/Millerchu/guoyu-english/pull/13) | Codex | 2026-12-02 |
 | S15 | 资源包校验 | 已合并 | [#14](https://github.com/Millerchu/guoyu-english/pull/14) | Codex | 2026-12-02 |
-| S16 | 家长今日概览 | 可开始 | | | |
-| S17 | 最小学习日历 | 可开始 | | | |
+| S16 | 家长今日概览 | 进行中 | | Antigravity | |
+| S17 | 最小学习日历 | 进行中 | | Antigravity | |
 | S18 | 服务端判题 | 可开始 | | | |
 | S19 | 不计星的自由复习 | 可开始 | | | |
 | S20 | 默认关闭的录音上传 | 可开始 | | | |

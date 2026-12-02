@@ -3,7 +3,7 @@
 uni-app（Vue 3 + TypeScript + Pinia）单套代码，同时输出 **Android APK** 与 **H5**。
 儿童端与家长端页面都在这一套工程里，不拆两个仓库。
 
-S11 在动物课「听一听、跟我说、认一认、完成页」上接入配对码、今日任务与端云同步；S12 补充「读一句（`pages/learn/read`）」与「课程小游戏（`pages/learn/game`）」，兼容旧三步快照与新五步快照。S13 支持麦克风不可用时听完示范后跳过该句录音。跳过计进度，补录成功才为该句预估星星。首页从本地进度和 Pull 投影回显已完成步骤、累计星星和今日贴纸，并为完成「跟我说」后仍有跳过句子的任务显示「补录跟读」。H5 用 IndexedDB + Cache Storage，Android 使用 SQLite 和原生录音适配。Android 尚无 APK 或设备验收结果。
+S11 在动物课「听一听、跟我说、认一认、完成页」上接入配对码、今日任务与端云同步；S12 补充「读一句（`pages/learn/read`）」与「课程小游戏（`pages/learn/game`）」，兼容旧三步快照与新五步快照。S13 支持麦克风不可用时听完示范后跳过该句录音。跳过计进度，补录成功才为该句预估星星。S16 增加首页长按揭示入口与家长中心（`pages/parent/index`），在线校验 4–6 位 PIN 获取 15 分钟内存家长会话，查看今日状态、确认星、S13 跳过录音及撤销设备，离线禁止新建家长会话。S17 增加最小学习日历（`pages/calendar/index`），按儿童时区整月展示 `daily_checkin` 完成日，不设独立签到按钮、连续天数徽章或时长累计。首页从本地进度和 Pull 投影回显已完成步骤、累计星星和今日贴纸，并为完成「跟我说」后仍有跳过句子的任务显示「补录跟读」。H5 用 IndexedDB + Cache Storage，Android 使用 SQLite 和原生录音适配。Android 尚无 APK 或设备验收结果。
 
 ## 技术基线
 
@@ -46,11 +46,11 @@ client/
 └── tsconfig.json
 ```
 
-家长页留待 S16。双端存储实现放在 `src/repositories/`。
+家长今日概览页在 `src/pages/parent/index.vue`，最小学习日历页在 `src/pages/calendar/index.vue`。双端存储实现放在 `src/repositories/`。
 
 ## 页面路由
 
-共享契约与 S12 已落地 `pages/index/index`、`pages/learn/listen`、`pages/learn/speak`、`pages/learn/recognize`、`pages/learn/read`、`pages/learn/game`、`pages/learn/complete`，当前 `src/pages.json` 已全部注册。
+共享契约与 S12/S16/S17 已落地 `pages/index/index`、`pages/device/pair`、`pages/learn/listen`、`pages/learn/speak`、`pages/learn/recognize`、`pages/learn/read`、`pages/learn/game`、`pages/learn/complete`、`pages/calendar/index`、`pages/parent/index`，当前 `src/pages.json` 已全部注册。
 
 tabBar、游戏入口仍有评审分歧，共享契约没有登记 tabBar。本阶段不放 tabBar，也不把下表其余行当成已经实现的页面。
 
@@ -131,6 +131,7 @@ npm run check:storage
 npm run check:s10
 npm run check:s12
 npm run check:s15
+npm run check:s16-s17
 npm run dev:h5
 npm run build:h5
 ```
