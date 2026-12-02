@@ -66,6 +66,10 @@ export const useLearningStore = defineStore("learning", () => {
     return saveTarget(targetId, (taskId) => controller.recordItemCompleted(stepId, targetId, taskId));
   }
 
+  function saveQuestionAnswer(questionId: string, optionId: string, sessionId: string): Promise<SaveActionOutcome> {
+    return saveTarget(questionId, (taskId) => controller.recordQuestionAnswer(questionId, optionId, sessionId, taskId));
+  }
+
   function skipSpeakSentence(targetId: string, reason: MicrophoneSkipReason): Promise<SaveActionOutcome> {
     return saveTarget(targetId, (taskId) => controller.recordSpeakSkipped(targetId, reason, taskId));
   }
@@ -103,6 +107,7 @@ export const useLearningStore = defineStore("learning", () => {
     nextRoute,
     refresh,
     saveItem,
+    saveQuestionAnswer,
     skipSpeakSentence,
     saveCourseGame,
     clearSaveError,

@@ -186,7 +186,7 @@ class SyncLedgerTest {
         for (String sentence : sentences) {
             push(first, epoch, event(fiveStepChild, now, "step-speak", sentence));
         }
-        push(first, epoch, event(fiveStepChild, now, "step-recognize", null));
+        answerAll(first, epoch, fiveStepChild, now, todayData.path("taskId").asText());
         assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(5);
         assertThat(countForChild("daily_checkin", fiveStepChild)).isZero();
         assertThat(countForChild("badge_award", fiveStepChild)).isZero();
@@ -312,7 +312,8 @@ class SyncLedgerTest {
         var today = http.perform(get("/api/v1/home/today?childId=" + child).header("Authorization", first))
                 .andReturn().getResponse();
         assertThat(today.getStatus()).isEqualTo(200);
-        LocalDate day = LocalDate.parse(json.readTree(today.getContentAsByteArray()).at("/data/learningDay").asText());
+        JsonNode task = json.readTree(today.getContentAsByteArray()).path("data");
+        LocalDate day = LocalDate.parse(task.path("learningDay").asText());
         Instant time = day.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
         List<String> sentences = db.queryForList(
                 "select sentence_id from lesson_step_sentence where step_id='step-speak' order by sort_order", String.class);
@@ -373,7 +374,8 @@ class SyncLedgerTest {
         assertThat(db.queryForList("select step_id from daily_step_progress", String.class)).containsExactly("step-speak");
         assertThat(count("star_ledger")).isZero();
 
-        push(first, epoch, event(child, time, "step-listen", null), event(child, time, "step-recognize", null));
+        push(first, epoch, event(child, time, "step-listen", null));
+        answerAll(first, epoch, child, time, task.path("taskId").asText());
         for (String sentence : sentences) {
             push(first, epoch, event(child, time, "step-read", sentence));
         }
@@ -389,6 +391,110 @@ class SyncLedgerTest {
         assertThat(db.queryForList("select grant_key from star_ledger where grant_key like '%:SPEAK_STAR:%'", String.class))
                 .containsExactly(grantKey);
         assertThat(count("badge_award")).isOne();
+    }
+
+    @Test
+    void frozenRecognizeUsesStableOptionsAndOnlyCountsIndependentFirstAnswers() throws Exception {
+        long family = db.queryForObject("insert into family_account default values returning id", Long.class);
+        long child = child(family);
+        String token = device(family, child);
+        String second = device(family, child);
+        String epoch = read("/status", token, 200).at("/data/streamEpoch").asText();
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        Instant now = LocalDate.now(zone).atStartOfDay(zone).toInstant();
+        PushEvent bypass = event(child, now, "step-recognize", null);
+        assertThat(status(push(token, epoch, bypass))).isEqualTo("REJECTED");
+        var issued = http.perform(get("/api/v1/home/today?childId=" + child).header("Authorization", token))
+                .andReturn().getResponse();
+        JsonNode task = json.readTree(issued.getContentAsByteArray()).path("data");
+        String taskId = task.path("taskId").asText();
+        assertThat(status(push(token, epoch, bypass))).isEqualTo("REJECTED");
+        assertThat(task.at("/snapshot/completionRuleVersion").asInt()).isEqualTo(3);
+
+        UUID catGroup = UUID.randomUUID();
+        PushEvent firstWrong = answer(child, now.plusSeconds(2), taskId, "cat", "opt-dog", catGroup, 1);
+        PushEvent retryCorrect = answer(child, now.plusSeconds(3), taskId, "cat", "opt-cat", catGroup, 2);
+        assertThat(status(push(token, epoch, retryCorrect))).isEqualTo("ACCEPTED");
+        assertThat(count("recognize_first_answer")).isZero();
+        for (String animal : List.of("dog", "rabbit", "bird", "fish")) {
+            assertThat(status(push(token, epoch, answer(child, now, taskId, animal, "opt-" + animal,
+                    UUID.randomUUID(), 1)))).isEqualTo("ACCEPTED");
+        }
+        assertThat(count("daily_step_progress")).isZero();
+
+        ObjectNode sent = (ObjectNode) json.readTree(body(epoch, firstWrong));
+        ((ObjectNode) sent.at("/events/0/payload")).put("result", "CORRECT");
+        assertThat(status(pushJson(token, sent.toString()))).isEqualTo("ACCEPTED");
+        assertThat(db.queryForObject("select correct from question_attempt where event_id=?", Boolean.class,
+                UUID.fromString(firstWrong.eventId()))).isFalse();
+        assertThat(db.queryForObject("select correct from recognize_first_answer where lexeme_id='lexeme-cat'",
+                Boolean.class)).isFalse();
+        assertThat(db.queryForObject("select familiar from lexeme_familiarity where lexeme_id='lexeme-cat'",
+                Boolean.class)).isFalse();
+        assertThat(db.queryForList("select step_id from daily_step_progress", String.class))
+                .containsExactly("step-recognize");
+        assertThat(status(push(token, epoch, firstWrong))).isEqualTo("DUPLICATE");
+
+        PushEvent changedAttempt = answer(child, now, taskId, "cat", "opt-cat", catGroup, 1);
+        PushEvent changedGroup = answer(child, now, taskId, "cat", "opt-cat", UUID.randomUUID(), 3);
+        PushEvent foreignOption = answer(child, now, taskId, "cat", "opt-fish", catGroup, 3);
+        assertThat(push(token, epoch, changedAttempt, changedGroup, foreignOption).at("/data/results"))
+                .map(ack -> ack.path("code").asText())
+                .containsExactly("ATTEMPT_CONFLICT", "ATTEMPT_CONFLICT", "INVALID_ARGUMENT");
+
+        // 另一设备较早的首次答案在迟到后成为同一任务的唯一样本，已完成的课程进度保留。
+        assertThat(status(push(second, epoch, answer(child, now.plusSeconds(1), taskId, "cat", "opt-cat",
+                UUID.randomUUID(), 1)))).isEqualTo("ACCEPTED");
+        assertThat(db.queryForList("select correct from recognize_first_answer where lexeme_id='lexeme-cat'",
+                Boolean.class)).containsExactly(true);
+        assertThat(count("daily_step_progress")).isOne();
+        assertThat(count("star_ledger")).isZero();
+        assertThat(db.queryForObject("select snapshot_hash from daily_assignment where task_id=?", String.class,
+                taskId)).isEqualTo(task.path("snapshotHash").asText());
+    }
+
+    @Test
+    void freePracticeSyncsOnceWithoutCourseProgressStarsOrCheckin() throws Exception {
+        long family = db.queryForObject("insert into family_account default values returning id", Long.class);
+        long child = child(family);
+        String token = device(family, child);
+        String epoch = read("/status", token, 200).at("/data/streamEpoch").asText();
+        Instant time = Instant.now();
+        push(token, epoch, event(child, time, "step-speak", "sent-i-see-a-cat"));
+        int starsBefore = count("star_ledger");
+        int checkinsBefore = count("daily_checkin");
+        int progressBefore = count("daily_step_progress");
+        PushEvent practice = event(child, time, "PRACTICE_FINISHED", "step-game", "animals-001", "FREE");
+        assertThat(push(token, epoch, practice).at("/data/results/0/grantOutcomes")).isEmpty();
+        assertThat(status(push(token, epoch, practice))).isEqualTo("DUPLICATE");
+        assertThat(status(push(token, epoch,
+                event(child, time, "PRACTICE_FINISHED", "step-game", "animals-001", "COURSE"))))
+                .isEqualTo("REJECTED");
+        assertThat(count("daily_assignment")).isZero();
+        assertThat(count("star_ledger")).isEqualTo(starsBefore);
+        assertThat(count("daily_checkin")).isEqualTo(checkinsBefore);
+        assertThat(count("daily_step_progress")).isEqualTo(progressBefore);
+        assertThat(db.queryForList("select context from learning_event where step_id='step-game'", String.class))
+                .containsExactly("FREE");
+        assertThat(read("/pull?streamEpoch=" + epoch + "&childId=" + child, token, 200).at("/data/changes"))
+                .filteredOn(change -> change.path("resource").asText().startsWith("free_practice:"))
+                .singleElement().satisfies(change -> assertThat(change.at("/value/context").asText()).isEqualTo("FREE"));
+    }
+
+    private void answerAll(String token, String epoch, long child, Instant time, String taskId) throws Exception {
+        for (String animal : List.of("cat", "dog", "rabbit", "bird", "fish")) {
+            assertThat(status(push(token, epoch, answer(child, time, taskId, animal, "opt-" + animal,
+                    UUID.randomUUID(), 1)))).isEqualTo("ACCEPTED");
+        }
+    }
+
+    private PushEvent answer(long child, Instant time, String taskId, String animal, String option,
+            UUID group, int attempt) {
+        UUID id = UUID.randomUUID();
+        String question = "q-" + animal;
+        return new PushEvent(id.toString(), child, time, "QUESTION_ANSWERED", "step-recognize", question,
+                "COURSE", null, new QuestionAnswer(taskId, "RECOGNIZE", question, 1, "lexeme-" + animal,
+                        group, id, attempt, List.of(option), group, (long) attempt));
     }
 
     private void verifyItemProgress(String token, String epoch, long child, Instant time) throws Exception {
@@ -409,7 +515,7 @@ class SyncLedgerTest {
         String path = "/pull?streamEpoch=" + epoch + "&childId=" + child + "&cursor=" + start;
         CountDownLatch inserted = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        Instant today = Instant.now();
+        Instant today = Instant.now().minusSeconds(4 * 86400);
         var device = devices.requireActive(first);
         var writer = CompletableFuture.runAsync(() -> transactions.executeWithoutResult(tx -> {
             service.accept(device, epoch, event(child,today,"step-listen",null));

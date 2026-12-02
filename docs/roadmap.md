@@ -27,7 +27,7 @@
 - 某一行改为「已合并」后，按「波次」表检查其他行。依赖都已合并的阶段改为「可开始」，其余保持「等待依赖」。
 - 状态只有这四种：已合并、进行中、可开始、等待依赖。
 
-本表核对日期为 2026-12-02。S01–S15 已进入主干。S11 完成首堂动物课的本机 H5 端云联调，S12 的读一句和课程小游戏随 `a851e06` 进入主干。
+本表核对日期为 2026-12-02。S01–S19 已进入主干。S11 完成首堂动物课的本机 H5 端云联调，S12 的读一句和课程小游戏随 `a851e06` 进入主干。
 
 | 阶段 | 一句话 | 状态 | PR | 负责助手 | 合并日期 |
 | --- | --- | --- | --- | --- | --- |
@@ -46,17 +46,17 @@
 | S13 | 麦克风失败时跳过 | 已合并 | [#12](https://github.com/Millerchu/guoyu-english/pull/12) | Codex | 2026-12-02 |
 | S14 | 冻结未来七天任务 | 已合并 | [#13](https://github.com/Millerchu/guoyu-english/pull/13) | Codex | 2026-12-02 |
 | S15 | 资源包校验 | 已合并 | [#14](https://github.com/Millerchu/guoyu-english/pull/14) | Codex | 2026-12-02 |
-| S16 | 家长今日概览 | 进行中 | | Antigravity | |
-| S17 | 最小学习日历 | 进行中 | | Antigravity | |
-| S18 | 服务端判题 | 可开始 | | | |
-| S19 | 不计星的自由复习 | 可开始 | | | |
+| S16 | 家长今日概览 | 已合并 | `739316f` | Antigravity | |
+| S17 | 最小学习日历 | 已合并 | `739316f` | Antigravity | |
+| S18 | 服务端判题 | 已合并 | [#15](https://github.com/Millerchu/guoyu-english/pull/15) | Codex | 2026-12-02 |
+| S19 | 不计星的自由复习 | 已合并 | [#15](https://github.com/Millerchu/guoyu-english/pull/15) | Codex | 2026-12-02 |
 | S20 | 默认关闭的录音上传 | 可开始 | | | |
 | S21 | 每日备份 | 可开始 | | | |
 | S22 | 新代次恢复 | 等待依赖 | | | |
 | S23 | 一本自制短绘本 | 可开始 | | | |
 | S24 | 一组自然拼读 | 可开始 | | | |
-| S25 | 奖励页和连续徽章 | 等待依赖 | | | |
-| S26 | 周报和月报 | 等待依赖 | | | |
+| S25 | 奖励页和连续徽章 | 可开始 | | | |
+| S26 | 周报和月报 | 可开始 | | | |
 | S27 | 按主题扩充，一主题一个 PR | 可开始 | | | |
 | S28 | Android 本地库 | 可开始 | | | |
 | S29 | 家庭局域网验收 | 等待依赖 | | | |
@@ -145,6 +145,7 @@
 | V4 | S07 | 事件、星星、贴纸、打卡、同步日志 |
 | V5 | S08 | `daily_assignment` |
 | V6 | S15 | `content_pack` 与文件清单 |
+| V6.1 | S18、S19 | 作答事实、熟悉度视图及自由复习上下文 |
 | V7 | S20 | `speech_record` 与墓碑所需列 |
 | V8 | S23 | 绘本 |
 | V9 起 | S24、S27 | 每个内容 PR 只用一个新版本，先在 PR 里声明版本号 |
@@ -166,6 +167,8 @@
 ```
 
 S01 就建好业务码枚举，后续阶段只引用，不改枚举名：`OK`、`INVALID_ARGUMENT`、`DEVICE_REVOKED`、`EVENT_CONFLICT`、`EVENT_ID_REUSED`、`INTERNAL_ERROR`。其余详设错误码在用到的阶段再追加，追加前先改本节。
+
+S18 在 Push 的逐条拒绝结果中沿用详设的 `ATTEMPT_CONFLICT`。
 
 S15 实施详设 24.4 的 `PACK_VERSION_EXPIRED`（HTTP 409）。请求的资源包版本不可用时重新领取目录，本机已安装的包可继续播放。
 
@@ -254,7 +257,7 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 对已提交的同一事件，核对设备、儿童和有效载荷后返回原结果。只对新事件检查过去 30×24 小时和未来 5 分钟窗口。超窗不入账。
 - 缺少归属或发生时间的历史事件保留本地供处理。禁止用当前选中的儿童、重新联网时间或服务器收件时间回填。发送其他有效事件不能被这些记录阻塞。
 - 首次同步通过已鉴权的 `GET /api/v1/sync/status`取得家庭 streamEpoch。Push 和 Pull 校验当前代次。签名及恢复重放按 P08 留给后续阶段。
-- Push 每条独立提交。听、认可在整步完成时省略 targetId；逐项上报则分别传课内 lexemeId、questionId，五项齐全才完成。跟读收齐课内五个不同句子后完成该步。每个合法句子在首次跟读时即可发星。成功 ACK 含 grantOutcomes、原提交 commitCursor 和 streamEpoch；Pull 的 reward_summary 提供确认总额和当前接收窗口内的 grantKey。分页从空游标或 0 开始，后续使用服务端返回的字符串 nextCursor。
+- Push 每条独立提交。听一听和 v1/v2 的认一认仍支持整步或逐项上报。新发行的 v3 任务按冻结题目处理 `QUESTION_ANSWERED`。跟读收齐课内五个不同句子后完成该步。每个合法句子在首次跟读时即可发星。成功 ACK 含 grantOutcomes、原提交 commitCursor 和 streamEpoch；Pull 的 reward_summary 提供确认总额和当前接收窗口内的 grantKey。分页从空游标或 0 开始，后续使用服务端返回的字符串 nextCursor。
 
 ### 客户端接口
 
@@ -510,7 +513,7 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 接口契约：使用契约里的 `questionId` 和 `opt-*`。最终答对可以完成步骤，重试不加熟悉度。同一尝试序号换答案返回冲突。只影响未发行任务。
 - 验收标准：先错后对，完成但熟悉度不加。客户端声称答对、选项错误时，服务端记错。
 - 不要碰：已发行的七天快照、跟读键。
-- 风险：不要接收屏幕坐标代替选项 ID。
+- 实施：新任务使用完成规则 v3，原七天快照继续按已冻结规则运行。端云作答及逐条冲突见 [API v1](api/api-v1.md#s18-认一认作答)。
 
 ## S19 自由复习
 
@@ -520,7 +523,7 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 接口契约：`context=FREE`。不发星，不写打卡。
 - 验收标准：复习前后星星和 `daily_checkin` 不变。
 - 不要碰：课程模式的必做步骤。
-- 风险：不要把 FREE 事件写成 COURSE。
+- 实施：当天无任务或任务已完成时，H5 可进入已缓存的动物配对。配对进度保存在当前儿童本机，完成后通过 `PRACTICE_FINISHED` 同步。见 [API v1](api/api-v1.md#s19-自由复习)。
 
 ## S20 录音上传
 

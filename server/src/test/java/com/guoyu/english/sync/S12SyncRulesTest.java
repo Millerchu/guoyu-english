@@ -279,7 +279,7 @@ class S12SyncRulesTest {
                 .containsExactly("step-listen", "step-speak", "step-recognize", "step-read", "step-game");
         assertThat(response.stepProgress()).containsOnlyKeys(
                 "step-listen", "step-speak", "step-recognize", "step-read", "step-game");
-        assertThat(response.snapshot().completionRuleVersion()).isEqualTo(2);
+        assertThat(response.snapshot().completionRuleVersion()).isEqualTo(3);
         assertThat(response.snapshot().rewardRuleVersion()).isEqualTo(2);
         assertThat(response.snapshot().lesson().getSteps()).hasSize(5);
         assertThat(response.snapshot().lesson().getSteps().get(3).isRequired()).isTrue();

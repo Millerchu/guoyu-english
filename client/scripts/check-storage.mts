@@ -42,7 +42,7 @@ import { feedbackForSaveFailure } from "../src/repositories/save-feedback.ts";
 import { bindSql } from "../src/repositories/sql-executor.ts";
 import { openSqliteDatabase } from "../src/repositories/sqlite-database.ts";
 import { pullScope } from "../src/repositories/task-activity.ts";
-import type { ConnectedLearningRepository, LearningRepository, SyncChange } from "../src/repositories/types.ts";
+import type { ConnectedLearningRepository, LearningAction, LearningRepository, SyncChange } from "../src/repositories/types.ts";
 import { backoffDelayMs } from "../src/sync/backoff.ts";
 import { SyncBusyError, SyncRetryError } from "../src/sync/errors.ts";
 import { splitSyncPushRequests, syncPushRequestBytes, toPushEvent } from "../src/sync/push-batch.ts";
@@ -310,6 +310,54 @@ for (const kind of ["indexeddb", "sqlite", "android"] as const) {
         assert.equal(listed[0]?.stepId, "step-game");
         assert.equal(listed[0]?.targetId, "animals-001");
         assert.equal(listed[0]?.context, "COURSE");
+      });
+    });
+
+    test("认一认先错后对保留首答与序号，FREE 复习只写出站记录", async () => {
+      await withKind(kind, async (session) => {
+        const first: LearningAction = {
+          ...actionContext,
+          eventId: fixtureId(41),
+          eventType: "QUESTION_ANSWERED",
+          stepId: "step-recognize",
+          targetId: "q-cat",
+          context: "COURSE",
+          selection: {
+            taskId: "task-1-20261031", questionId: "q-cat", questionVersion: 1, lexemeId: "lexeme-cat",
+            selectedOptionIds: ["opt-dog"], sessionId: fixtureId(40), correct: false,
+          },
+        };
+        await session.repository.saveLearningAction(first);
+        const [wrong] = await session.repository.listOutbox(5);
+        assert.equal(wrong?.payload?.attemptNo, 1);
+        assert.deepEqual(wrong?.payload?.selectedOptionIds, ["opt-dog"]);
+        assert.ok(wrong?.payload && !("correct" in wrong.payload));
+        assert.equal((await session.repository.readTaskActivity(1, "2026-10-31")).items.length, 0);
+        await session.repository.ackOutbox(first.eventId, "ACCEPTED");
+        await session.reopen();
+
+        const retry: LearningAction = {
+          ...first, eventId: fixtureId(42),
+          selection: { ...first.selection!, selectedOptionIds: ["opt-cat"], sessionId: fixtureId(43), correct: true },
+        };
+        await session.repository.saveLearningAction(retry);
+        await session.repository.saveLearningAction(retry);
+        const before = await session.repository.readTaskActivity(1, "2026-10-31");
+        assert.deepEqual(before.items.map((item) => item.targetId), ["q-cat"]);
+        await session.repository.saveLearningAction({
+          ...actionContext, eventId: fixtureId(44), eventType: "PRACTICE_FINISHED",
+          stepId: "step-game", targetId: "animals-001", context: "FREE",
+        });
+        await session.reopen();
+        const batch = splitSyncPushRequests(await session.repository.listOutbox(5), "epoch-1")[0]!;
+        const [answer, practice] = JSON.parse(encodeSyncPushRequest(batch)).events;
+        assert.equal(answer.payload.attemptGroupId, first.eventId);
+        assert.equal(answer.payload.attemptNo, 2);
+        assert.equal(answer.payload.deviceActionSeq, 2);
+        assert.deepEqual(answer.payload.selectedOptionIds, ["opt-cat"]);
+        assert.equal(practice.context, "FREE");
+        assert.equal(practice.eventType, "PRACTICE_FINISHED");
+        assert.deepEqual(await session.repository.readTaskActivity(1, "2026-10-31"), before);
       });
     });
 

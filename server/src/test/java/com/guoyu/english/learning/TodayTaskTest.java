@@ -137,7 +137,7 @@ class TodayTaskTest {
         assertThat(first.path("stickerGranted").booleanValue()).isFalse();
         JsonNode snapshot = first.path("snapshot");
         assertThat(snapshot.path("timezoneId").asText()).isEqualTo("Asia/Shanghai");
-        assertThat(snapshot.path("completionRuleVersion").asInt()).isEqualTo(2);
+        assertThat(snapshot.path("completionRuleVersion").asInt()).isEqualTo(3);
         assertThat(snapshot.path("rewardRuleVersion").asInt()).isEqualTo(2);
         JsonNode questions = snapshot.at("/lesson/steps/2/questions");
         assertThat(questions).map(question -> question.path("questionId").asText())

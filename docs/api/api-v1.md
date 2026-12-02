@@ -44,7 +44,7 @@
 
 ## 同步
 
-以下接口使用有效设备令牌。Push 逐条校验儿童绑定，Pull 校验指定儿童。应用先取得代次，再 Push 本设备绑定儿童的待处理事件，最后 Pull 当前儿童的变更。
+以下接口使用有效设备令牌。Push 逐条校验儿童绑定，Pull 校验指定儿童。应用先取得代次，再 Push 本设备绑定儿童的待处理事件，然后领取今日任务并 Pull 当前儿童的变更。
 
 | 方法与路径 | 请求 | 成功响应的 `data` |
 | --- | --- | --- |
@@ -52,7 +52,7 @@
 | POST `/sync/push` | `schemaVersion: 2`、`streamEpoch`、`events`，最多 100 条且 UTF-8 正文不超过 256 KiB | `streamEpoch`、逐条 `results` |
 | GET `/sync/pull` | `childId`、`streamEpoch`、`cursor`（首次用 `0`）、`limit`（1–500，服务端单页最多 20 条） | `streamEpoch`、`changes`、字符串 `nextCursor`、`hasMore` |
 
-事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType`（`STEP_FINISHED`、`STEP_SKIPPED` 或 `GAME_FINISHED`）、`stepId`，以及按事件类型填写的 `targetId`、`context`、`reason`。听、说、认、读使用 `STEP_FINISHED`（其中跟我说与读一句的 `targetId` 必填 `sentenceId`，听与认分别传 `lexemeId` 和 `questionId`）。课程小游戏使用 `GAME_FINISHED`，填写 `stepId` 为 `step-game`、`targetId` 为 `animals-001`、`context` 为 `COURSE`，缺省或 `FREE` 的 `GAME_FINISHED` 将被拒绝。重试保持原事件 ID、儿童、时间、类型、上下文和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
+事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType`、`stepId`，以及按事件类型填写的 `targetId`、`context`、`reason` 或 `payload`。听、说和读使用 `STEP_FINISHED`，分别传 `lexemeId` 或 `sentenceId`。已发行的规则 v1/v2 冻结任务仍接收原 `step-recognize` 完成事件。更早、没有快照且已经结束的学习日继续兼容原有同步。课程小游戏使用 `GAME_FINISHED`、`stepId=step-game`、`targetId=animals-001`、`context=COURSE`。重试保持事件 ID、儿童、时间、类型、上下文和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
 
 `STEP_SKIPPED` 仅用于 `step-speak`。`targetId` 必须是本课句子 ID，`reason` 必须是 `MIC_PERMISSION_DENIED` 或 `MIC_UNAVAILABLE`，`context` 可缺省或填 `COURSE`。违反这组条件的事件逐条以 `INVALID_ARGUMENT` 拒绝。客户端在录音不可用且当前句示范自然结束后提供显式跳过。该句计入必做进度，`ACCEPTED` 和 `DUPLICATE` 的 `grantOutcomes` 均为空数组。补录另写 `STEP_FINISHED`，同一儿童、学习日、句子最多确认一颗 `SPEAK_STAR`。重复提交同一个跳过事件时，修改事件类型或原因会被拒绝。
 
@@ -67,6 +67,27 @@ Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`�
 | `daily_step_progress:{childId}:{learningDay}:{stepId}` | `learningDay`、`stepId`、`completed`，回显已完成的步骤 |
 | `daily_speak_skip:{childId}:{learningDay}:{sentenceId}` | `eventId`、`learningDay`、`targetId`、`reason`，回显跳过的句子。同一句存在 `SPEAK_STAR` 时回显已跟读 |
 | `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
+| `free_practice:{eventId}` | `context: "FREE"`、`lessonId`、`occurredAt`，记录已完成的自由复习 |
+
+### S18 认一认作答
+
+新发行的 `snapshot.completionRuleVersion=3` 任务通过 `QUESTION_ANSWERED` 提交每次选图。外层使用 `stepId=step-recognize`、`context=COURSE`、`targetId=questionId`。`payload` 包含：
+
+| 字段 | 取值 |
+| --- | --- |
+| `taskId`、`activityType` | 当前学习日的冻结任务 ID、`RECOGNIZE` |
+| `questionId`、`questionVersion`、`lexemeId` | 冻结题目 ID、课节版本、本题考查的词条 ID |
+| `attemptGroupId`、`attemptId`、`attemptNo` | 设备在该任务题目的作答组 UUID、单次作答 UUID、从 1 递增的序号 |
+| `sessionId`、`deviceActionSeq` | 当次页面会话 UUID、设备递增的作答顺序 |
+| `selectedOptionIds` | 单元素数组，值为本题的稳定 `opt-*` ID |
+
+服务端从快照读取选项和正确词条，忽略 `payload.result`。不属于该题的选项、当前学习日缺少已发行任务或 v3 任务使用旧认一认完成事件时，逐条返回 `INVALID_ARGUMENT`。设备以另一个事件占用同一题的同一尝试序号，或更换作答组，返回 `ATTEMPT_CONFLICT`。重复发送相同事件返回 `DUPLICATE`。乱序作答先保存，前序补齐后才计入答对进度。每题最终答对且覆盖所有冻结题目后确认步骤完成。
+
+每个任务、词条只取冻结顺序中的第一道识图题。跨设备首次答案按发生时间、设备 ID、动作序号和事件 ID 排序，取最早一条作为独立样本。先错后对可完成题目，首答仍为错。熟悉度按最近两个独立任务的首次结果及有效跟读计算。
+
+### S19 自由复习
+
+`PRACTICE_FINISHED` 使用 `stepId=step-game`、`targetId=animals-001`、`context=FREE`。适用设备身份校验、时间窗口和逐条幂等规则。成功和重复 ACK 的 `grantOutcomes` 为空。复习写入独立 Pull 变更，星星、课程步骤和 `daily_checkin` 保持原值。复习可在没有当天任务时完成。
 
 ## 家长今日概览与最小学习日历
 
@@ -80,6 +101,6 @@ Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`�
 | HTTP 400 `INVALID_ARGUMENT` | 检查请求、当前绑定或配对码 |
 | HTTP 401 `DEVICE_REVOKED` | 停止同步，引导家长重新配对，保留本地学习记录 |
 | HTTP 409 `EVENT_CONFLICT` / `STREAM_EPOCH_CHANGED` | 停止本轮同步，保留原队列。同步代次变化时提示家长检查家庭服务 |
-| 单条 `EVENT_TOO_OLD`、`TIME_REVIEW_REQUIRED`、`EVENT_ID_REUSED` | 记录该条拒绝原因 |
+| 单条 `EVENT_TOO_OLD`、`TIME_REVIEW_REQUIRED`、`EVENT_ID_REUSED`、`ATTEMPT_CONFLICT` | 记录该条拒绝原因 |
 | HTTP 413 | 保留记录并按约定限制拆批 |
 | HTTP 429 或网络、服务临时错误 | 保留队列。限流按 `Retry-After`，其他临时错误按退避间隔重试 |

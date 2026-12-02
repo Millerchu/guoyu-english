@@ -20,6 +20,9 @@ import com.guoyu.english.auth.domain.TimeSource;
 import com.guoyu.english.common.api.ApiCode;
 import com.guoyu.english.common.api.ApiException;
 import com.guoyu.english.common.security.Digests;
+import com.guoyu.english.course.dto.LessonOptionView;
+import com.guoyu.english.course.dto.LessonQuestionView;
+import com.guoyu.english.learning.domain.DailyAssignmentSnapshot;
 import com.guoyu.english.reward.DailyRewards;
 
 @Service
@@ -31,6 +34,10 @@ public class SyncService {
     private static final String STEP_SKIPPED = "STEP_SKIPPED";
     private static final String STEP_GAME = "step-game";
     private static final String CONTEXT_COURSE = "COURSE";
+    private static final String CONTEXT_FREE = "FREE";
+    private static final String STEP_RECOGNIZE = "step-recognize";
+    private static final String QUESTION_ANSWERED = "QUESTION_ANSWERED";
+    private static final String PRACTICE_FINISHED = "PRACTICE_FINISHED";
     private final SyncMapper mapper;
     private final DailyRewards rewards;
     private final TimeSource clock;
@@ -95,13 +102,31 @@ public class SyncService {
         if (occurred.isAfter(now.plus(Duration.ofMinutes(5)))) {
             return reject(rawId, "TIME_REVIEW_REQUIRED");
         }
+        LocalDate day = occurred.atZone(SHANGHAI).toLocalDate();
+        if (STEP_RECOGNIZE.equals(event.stepId())) {
+            DailyAssignmentSnapshot snapshot = assignmentSnapshot(child, day);
+            if (QUESTION_ANSWERED.equals(event.eventType())) {
+                return acceptAnswer(device, epoch, event, id, hash, day, snapshot);
+            }
+            if (usesServerGrading(snapshot) || (snapshot == null && !day.isBefore(now.atZone(SHANGHAI).toLocalDate()))) {
+                return reject(rawId, "INVALID_ARGUMENT");
+            }
+        }
         if (!isValidTarget(event)) {
             return reject(rawId, "INVALID_ARGUMENT");
         }
-        LocalDate day = occurred.atZone(SHANGHAI).toLocalDate();
         if (mapper.insertEvent(id, child, device.getDeviceId(), day, occurred.atOffset(ZoneOffset.UTC),
                 event.stepId(), event.targetId(), hash) == 0) {
             return duplicate(event, epoch, id, hash, mapper.hash(id));
+        }
+        if (PRACTICE_FINISHED.equals(event.eventType())) {
+            mapper.markFreePractice(id);
+            mapper.change(child, "free_practice:" + id, json.createObjectNode()
+                    .put("context", CONTEXT_FREE)
+                    .put("lessonId", event.targetId())
+                    .put("occurredAt", occurred.toString())
+                    .toString());
+            return settle(event, epoch, id);
         }
         boolean skipped = STEP_SKIPPED.equals(event.eventType());
         if (skipped) {
@@ -115,7 +140,73 @@ public class SyncService {
         }
         rewards.apply(child, day, id, event.stepId(), event.targetId(), !skipped, epoch,
                 now.atZone(SHANGHAI).toLocalDate().minusDays(30));
-        long cursor = mapper.lastSeq(child);
+        return settle(event, epoch, id);
+    }
+
+    private EventAck acceptAnswer(DevicePrincipal device, String epoch, PushEvent event, UUID id, String hash,
+            LocalDate day, DailyAssignmentSnapshot snapshot) {
+        long child = event.childId();
+        QuestionAnswer answer = event.payload();
+        if (!usesServerGrading(snapshot) || !answer.taskId().equals(mapper.assignmentId(child, day))
+                || !answer.questionVersion().equals(snapshot.lesson().getVersion())) {
+            return reject(event.eventId(), "INVALID_ARGUMENT");
+        }
+        List<LessonQuestionView> questions = snapshot.lesson().getSteps().stream()
+                .filter(step -> STEP_RECOGNIZE.equals(step.getStepId()))
+                .flatMap(step -> step.getQuestions().stream()).toList();
+        LessonQuestionView question = questions.stream()
+                .filter(item -> answer.questionId().equals(item.getQuestionId())).findFirst().orElse(null);
+        if (question == null || !answer.lexemeId().equals(question.getCorrectLexemeId())) {
+            return reject(event.eventId(), "INVALID_ARGUMENT");
+        }
+        LessonOptionView selected = question.getOptions().stream()
+                .filter(option -> answer.selectedOptionIds().get(0).equals(option.getOptionId()))
+                .findFirst().orElse(null);
+        if (selected == null) {
+            return reject(event.eventId(), "INVALID_ARGUMENT");
+        }
+        UUID deviceId = device.getDeviceId();
+        if (mapper.conflictingAttempt(answer.taskId(), answer.questionId(), deviceId,
+                answer.attemptGroupId(), answer.attemptNo())) {
+            return reject(event.eventId(), ApiCode.ATTEMPT_CONFLICT.name());
+        }
+        if (mapper.insertEvent(id, child, deviceId, day, event.occurredAt().atOffset(ZoneOffset.UTC),
+                event.stepId(), event.targetId(), hash) == 0) {
+            return duplicate(event, epoch, id, hash, mapper.hash(id));
+        }
+        boolean correct = answer.lexemeId().equals(selected.getLexemeId());
+        boolean independent = questions.stream().filter(item -> answer.lexemeId().equals(item.getCorrectLexemeId()))
+                .findFirst().orElseThrow() == question;
+        if (mapper.insertAttempt(id, deviceId, answer, correct, independent) == 0) {
+            mapper.discardUnsettledEvent(id);
+            return reject(event.eventId(), ApiCode.ATTEMPT_CONFLICT.name());
+        }
+        Set<String> answered = Set.copyOf(mapper.correctQuestions(answer.taskId()));
+        if (questions.stream().map(LessonQuestionView::getQuestionId).allMatch(answered::contains)) {
+            rewards.completeStep(child, day, event.stepId());
+        }
+        return settle(event, epoch, id);
+    }
+
+    private DailyAssignmentSnapshot assignmentSnapshot(long child, LocalDate day) {
+        String frozen = mapper.assignmentSnapshot(child, day);
+        if (frozen == null) {
+            return null;
+        }
+        try {
+            return json.readValue(frozen, DailyAssignmentSnapshot.class);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid stored daily assignment", ex);
+        }
+    }
+
+    private static boolean usesServerGrading(DailyAssignmentSnapshot snapshot) {
+        return snapshot != null && snapshot.completionRuleVersion() != null
+                && snapshot.completionRuleVersion() >= DailyAssignmentSnapshot.SERVER_GRADED_RECOGNIZE;
+    }
+
+    private EventAck settle(PushEvent event, String epoch, UUID id) {
+        long cursor = mapper.lastSeq(event.childId());
         mapper.settle(id, cursor);
         return confirmed(event, epoch, cursor, "ACCEPTED");
     }
@@ -158,6 +249,17 @@ public class SyncService {
         if (event.targetId() != null && !event.targetId().matches("[A-Za-z0-9._:-]{1,80}")) {
             return false;
         }
+        if (QUESTION_ANSWERED.equals(event.eventType())) {
+            return STEP_RECOGNIZE.equals(event.stepId()) && CONTEXT_COURSE.equals(event.context())
+                    && event.reason() == null && event.payload() != null && event.payload().isValid()
+                    && event.payload().questionId().equals(event.targetId());
+        }
+        if (event.payload() != null) {
+            return false;
+        }
+        if (PRACTICE_FINISHED.equals(event.eventType())) {
+            return STEP_GAME.equals(event.stepId()) && CONTEXT_FREE.equals(event.context()) && event.reason() == null;
+        }
         if (STEP_SKIPPED.equals(event.eventType())) {
             return STEP_SPEAK.equals(event.stepId()) && event.targetId() != null && event.reason() != null
                     && (event.context() == null || CONTEXT_COURSE.equals(event.context()));
@@ -182,6 +284,9 @@ public class SyncService {
             return Digests.sha256Hex(base);
         }
         String typed = base + "|" + event.eventType() + "|" + (event.context() == null ? "" : event.context());
+        if (event.payload() != null) {
+            return Digests.sha256Hex(typed + "|" + event.payload().hashFields());
+        }
         return Digests.sha256Hex(event.reason() == null ? typed : typed + "|" + event.reason().name());
     }
 

@@ -14,4 +14,6 @@ public record DailyAssignmentSnapshot(
         Integer rewardRuleVersion,
         List<String> requiredStepIds,
         LessonDetail lesson) {
+
+    public static final int SERVER_GRADED_RECOGNIZE = 3;
 }

@@ -17,13 +17,17 @@ export async function readTaskActivity(
   const [progress, outbox, estimates, journal, changes] = await Promise.all([
     tx.list("progress"), tx.list("outbox"), tx.list("estimatedStar"), tx.list("ackJournal"), tx.list("pullChange"),
   ]);
+  const acknowledgements = new Map(journal.map((row) => [row.eventId, row]));
   const items: TaskActivityItem[] = progress
-    .filter((row) => row.progressKey.startsWith(prefix))
+    .filter((row) => {
+      const ack = acknowledgements.get(row.eventId);
+      return row.progressKey.startsWith(prefix)
+        && !(ack?.eventType === "QUESTION_ANSWERED" && ack.result === "REJECTED");
+    })
     .map(({ stepId, targetId, eventType }) => ({ stepId, targetId, ...(eventType ? { eventType } : {}) }));
-  const taskOutbox = outbox.filter((row) => row.childId === childId
+  const taskOutbox = outbox.filter((row) => row.context !== "FREE" && row.childId === childId
     && row.occurredAt && shanghaiLearningDay(row.occurredAt) === learningDay);
   const pendingIds = new Set(outbox.filter((row) => row.status === "PENDING").map((row) => row.eventId));
-  const acknowledgements = new Map(journal.map((row) => [row.eventId, row]));
   const coveredGrants = new Set<string>();
   const scope = streamEpoch ? pullScope(streamEpoch, childId) : null;
   let coveredThrough = 0;

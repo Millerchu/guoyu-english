@@ -47,7 +47,7 @@ public class DailyAssignmentService {
 
     private static final int LESSON_VERSION = 1;
 
-    private static final int COMPLETION_RULE_VERSION = 2;
+    private static final int COMPLETION_RULE_VERSION = DailyAssignmentSnapshot.SERVER_GRADED_RECOGNIZE;
 
     private static final int REWARD_RULE_VERSION = 2;
 

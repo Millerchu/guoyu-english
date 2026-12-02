@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
@@ -45,6 +46,48 @@ public interface SyncMapper {
             """)
     int insertEvent(UUID id, long child, UUID device, LocalDate day, OffsetDateTime time,
                     String step, String target, String hash);
+
+    @Update("UPDATE learning_event SET context='FREE' WHERE event_id=#{id}")
+    void markFreePractice(UUID id);
+
+    @Select("""
+            SELECT CAST(snapshot_json AS text) FROM daily_assignment
+            WHERE child_id=#{child} AND learning_day=#{day}
+            """)
+    String assignmentSnapshot(long child, LocalDate day);
+
+    @Select("SELECT task_id FROM daily_assignment WHERE child_id=#{child} AND learning_day=#{day}")
+    String assignmentId(long child, LocalDate day);
+
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM question_attempt WHERE task_id=#{task} AND question_id=#{question}
+              AND device_id=#{device} AND (attempt_group_id <> #{groupId} OR attempt_no = #{number}))
+            """)
+    boolean conflictingAttempt(String task, String question, UUID device, UUID groupId, int number);
+
+    @Delete("DELETE FROM learning_event WHERE event_id=#{id}")
+    void discardUnsettledEvent(UUID id);
+
+    @Insert("""
+            INSERT INTO question_attempt(event_id,task_id,device_id,question_id,lexeme_id,question_version,
+              attempt_group_id,attempt_id,attempt_no,selected_option_id,session_id,device_action_seq,correct,independent)
+            VALUES (#{eventId},#{answer.taskId},#{device},#{answer.questionId},#{answer.lexemeId},
+              #{answer.questionVersion},#{answer.attemptGroupId},#{answer.attemptId},#{answer.attemptNo},
+              #{answer.selectedOptionIds[0]},#{answer.sessionId},#{answer.deviceActionSeq},#{correct},#{independent})
+            ON CONFLICT (attempt_id) DO NOTHING
+            """)
+    int insertAttempt(UUID eventId, UUID device, QuestionAnswer answer, boolean correct, boolean independent);
+
+    @Select("""
+            SELECT DISTINCT question_id
+            FROM (
+                SELECT question_id, correct, attempt_no, row_number() OVER (
+                  PARTITION BY question_id, device_id ORDER BY attempt_no) AS position
+                FROM question_attempt WHERE task_id=#{task}
+            ) ordered
+            WHERE correct AND attempt_no=position
+            """)
+    List<String> correctQuestions(String task);
 
     @Select("""
             SELECT EXISTS(SELECT 1 FROM lesson_step_sentence WHERE lesson_id='animals-001'

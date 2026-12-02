@@ -1,18 +1,18 @@
 <template>
   <view class="learn-page">
-    <view v-if="store.loading && !store.progress" class="learn-center-card">
+    <view v-if="(freeMode ? freeLoading : store.loading) && !ready" class="learn-center-card">
       <text class="learn-notice-text">正在准备小游戏...</text>
     </view>
 
-    <view v-else-if="!store.progress" class="learn-center-card" data-testid="missing-task-card">
-      <text class="learn-notice-title">还没有准备今日任务</text>
-      <text class="learn-notice-text">{{ store.loadError ?? "请返回首页，完成配对并获取今日任务后再开始学习。" }}</text>
+    <view v-else-if="!ready" class="learn-center-card" data-testid="missing-task-card">
+      <text class="learn-notice-title">{{ freeMode ? "动物课还没下载好" : "还没有准备今日任务" }}</text>
+      <text class="learn-notice-text">{{ freeMode ? "动物课下载完成后，就可以在这里复习。" : (store.loadError ?? "请返回首页，完成配对并获取今日任务后再开始学习。") }}</text>
       <PrimaryCandyButton label="回到首页" test-id="missing-back-home" @click="goHome" />
     </view>
 
     <view v-else class="learn-shell">
       <LessonProgressHeader
-        step-badge="第 5 步 · 小游戏"
+        :step-badge="freeMode ? '自由复习' : '第 5 步 · 小游戏'"
         :items="progressDots"
         :current-index="activeHeaderIndex"
         :completed-count="matchedIds.length"
@@ -22,7 +22,7 @@
       />
 
       <view class="game-intro-card" data-testid="game-intro-card">
-        <text class="game-title">动物找朋友 · 课程小游戏</text>
+        <text class="game-title">{{ freeMode ? "动物找朋友" : "动物找朋友 · 课程小游戏" }}</text>
         <text class="game-subtitle">点一只动物图片，再点对应的英文单词（共 {{ board.images.length }} 组）</text>
       </view>
 
@@ -76,7 +76,7 @@
       </view>
 
       <view
-        v-if="allMatched && store.progress.gameCompleted"
+        v-if="allMatched && roundSaved"
         class="game-celebration-banner"
         data-testid="game-celebration-banner"
       >
@@ -106,14 +106,14 @@
 
       <SaveStatusBanner
         :saving="isSaving"
-        :error-message="store.saveErrorMessage"
+        :error-message="freeMode ? freeSaveError : store.saveErrorMessage"
         @retry="onRetrySave"
       />
 
       <view class="learn-footer">
         <PrimaryCandyButton
-          v-if="allMatched && store.progress.gameCompleted"
-          label="完成今日学习"
+          v-if="allMatched && roundSaved"
+          :label="freeMode ? '回到首页' : '完成今日学习'"
           variant="success"
           :disabled="isSaving"
           test-id="game-complete-btn"
@@ -143,7 +143,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
+import { onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import LessonProgressHeader from "../../components/LessonProgressHeader.vue";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import SaveStatusBanner from "../../components/SaveStatusBanner.vue";
@@ -156,6 +156,18 @@ import {
 } from "../../learning/animals-lesson";
 import { createAudioPlayer, preloadResolvedMediaUrls, resolveMediaUrl } from "../../media";
 import { useLearningStore } from "../../stores/learning";
+import { learningRepository } from "../../repositories/platform";
+import {
+  FREE_PRACTICE_LESSON,
+  cachedFreePracticeMedia,
+  completeFreePracticeAction,
+  currentFreePracticeScope,
+  newFreePracticeRound,
+  readFreePracticeRound,
+  writeFreePracticeRound,
+  type FreePracticeRound,
+  type FreePracticeScope,
+} from "../../learning/free-practice";
 
 const store = useLearningStore();
 const player = createAudioPlayer();
@@ -171,10 +183,23 @@ const audioError = ref<string | null>(null);
 const isPlaying = ref(false);
 const replaying = ref(false);
 const grantedThisRound = ref(false);
+const freeMode = ref(false);
+const freeLoading = ref(false);
+const freeReady = ref(false);
+const freeSaving = ref(false);
+const freeSaved = ref(false);
+const freeSaveError = ref<string | null>(null);
+let freeScope: FreePracticeScope | null = null;
+let freeRound: FreePracticeRound | null = null;
+let pendingFreeMatch: string | null = null;
+let freeLoadVersion = 0;
 
-const lesson = computed(() => store.progress?.lesson ?? ANIMALS_LESSON_V1);
+const ready = computed(() => freeMode.value ? freeReady.value : store.progress !== null);
+const roundSaved = computed(() => freeMode.value ? freeSaved.value : store.progress?.gameCompleted === true);
+
+const lesson = computed(() => freeMode.value ? FREE_PRACTICE_LESSON : store.progress?.lesson ?? ANIMALS_LESSON_V1);
 const board = computed(() => buildCourseGameBoard(lesson.value));
-const isSaving = computed(() => store.savingTargetId !== null);
+const isSaving = computed(() => freeMode.value ? freeSaving.value : store.savingTargetId !== null);
 const allMatched = computed(() =>
   board.value.images.length > 0 && matchedIds.value.length >= board.value.images.length,
 );
@@ -206,18 +231,19 @@ const listenButtonLabel = computed(() => {
   return "点卡片开始配对";
 });
 
-const celebrationText = computed(() =>
-  grantedThisRound.value
+const celebrationText = computed(() => {
+  if (freeMode.value) return "全部配对成功！";
+  return grantedThisRound.value
     ? "全部配对成功！获得 1 颗小游戏星！"
-    : "全部配对成功！今天的小游戏星已记入本机。",
-);
+    : "全部配对成功！今天的小游戏星已记入本机。";
+});
 
 function isMatched(lexemeId: string): boolean {
   return matchedIds.value.includes(lexemeId);
 }
 
 function imageUrlFor(imageKey: string): string {
-  return mediaUrls.value[imageKey] ?? `/media/${imageKey}`;
+  return mediaUrls.value[imageKey] ?? (freeMode.value ? "" : `/media/${imageKey}`);
 }
 
 function releaseResources(): void {
@@ -229,7 +255,46 @@ function handlePageHide(): void {
   releaseResources();
 }
 
+async function initFreePractice(): Promise<void> {
+  const version = ++freeLoadVersion;
+  freeLoading.value = true;
+  freeReady.value = false;
+  try {
+    const scope = currentFreePracticeScope();
+    const media = scope ? await cachedFreePracticeMedia() : null;
+    if (!scope || !media || version !== freeLoadVersion) return;
+
+    const blobs = await Promise.all(Array.from(media, async ([key, response]) => [key, await response.blob()] as const));
+    if (version !== freeLoadVersion || currentFreePracticeScope()?.storageKey !== scope.storageKey) return;
+    const round = readFreePracticeRound(scope) ?? newFreePracticeRound();
+    clearFreeMedia();
+    mediaUrls.value = Object.fromEntries(blobs.map(([key, blob]) => [key, URL.createObjectURL(blob)]));
+    freeScope = scope;
+    freeRound = round;
+    matchedIds.value = [...round.matchedIds];
+    freeSaveError.value = null;
+    pendingFreeMatch = null;
+    freeSaved.value = false;
+    freeReady.value = true;
+    if (round.completedAt) await persistGameCompletion();
+  } catch {
+    freeReady.value = false;
+  } finally {
+    if (version === freeLoadVersion) freeLoading.value = false;
+  }
+}
+
+function clearFreeMedia(): void {
+  if (!freeMode.value) return;
+  for (const url of Object.values(mediaUrls.value)) URL.revokeObjectURL(url);
+  mediaUrls.value = {};
+}
+
 async function initPage(): Promise<void> {
+  if (freeMode.value) {
+    await initFreePractice();
+    return;
+  }
   store.clearSaveError();
   audioError.value = null;
   const state = await store.refresh();
@@ -248,7 +313,10 @@ onMounted(() => {
   if (typeof window !== "undefined") {
     window.addEventListener("pagehide", handlePageHide);
   }
-  void initPage();
+});
+
+onLoad((options) => {
+  freeMode.value = options?.context === "FREE";
 });
 
 onShow(() => {
@@ -256,11 +324,14 @@ onShow(() => {
 });
 
 onHide(() => {
+  freeLoadVersion += 1;
   releaseResources();
 });
 
 onUnload(() => {
+  freeLoadVersion += 1;
   releaseResources();
+  clearFreeMedia();
 });
 
 onBeforeUnmount(() => {
@@ -268,11 +339,13 @@ onBeforeUnmount(() => {
     window.removeEventListener("pagehide", handlePageHide);
   }
   releaseResources();
+  clearFreeMedia();
 });
 
 async function playLexemeAudio(audioKey: string): Promise<void> {
   audioError.value = null;
-  const audioUrl = mediaUrls.value[audioKey] ?? (await resolveMediaUrl(audioKey));
+  const audioUrl = mediaUrls.value[audioKey] ?? (freeMode.value ? null : await resolveMediaUrl(audioKey));
+  if (!audioUrl) return;
   await player.play(audioUrl, {
     onPlay: () => {
       isPlaying.value = true;
@@ -303,12 +376,15 @@ async function evaluatePairIfReady(): Promise<void> {
   }
   if (imageId === wordId) {
     const lexeme = getLexemeById(imageId);
-    if (!matchedIds.value.includes(imageId)) {
-      matchedIds.value = [...matchedIds.value, imageId];
-    }
     selectedImageId.value = null;
     selectedWordId.value = null;
     mismatchPair.value = null;
+    if (freeMode.value) {
+      pendingFreeMatch = imageId;
+      if (!saveFreeMatch()) return;
+    } else if (!matchedIds.value.includes(imageId)) {
+      matchedIds.value = [...matchedIds.value, imageId];
+    }
     feedbackState.value = "matched";
     feedbackMessage.value = lexeme
       ? `配对成功！${lexeme.wordEn} · ${lexeme.wordZh}`
@@ -328,7 +404,7 @@ async function evaluatePairIfReady(): Promise<void> {
 }
 
 function onSelectImage(lexemeId: string): void {
-  if (isMatched(lexemeId) || isSaving.value) {
+  if (isMatched(lexemeId) || isSaving.value || pendingFreeMatch) {
     return;
   }
   store.clearSaveError();
@@ -338,7 +414,7 @@ function onSelectImage(lexemeId: string): void {
 }
 
 function onSelectWord(item: AnimalLexeme): void {
-  if (isMatched(item.lexemeId) || isSaving.value) {
+  if (isMatched(item.lexemeId) || isSaving.value || pendingFreeMatch) {
     return;
   }
   store.clearSaveError();
@@ -356,7 +432,42 @@ async function onPlaySelectedPrompt(): Promise<void> {
   await playLexemeAudio(item.audioKey);
 }
 
+function saveFreeMatch(): boolean {
+  if (!freeScope || !freeRound || !pendingFreeMatch) return false;
+  const ids = [...freeRound.matchedIds, pendingFreeMatch];
+  const next: FreePracticeRound = {
+    ...freeRound,
+    matchedIds: ids,
+    ...(ids.length === board.value.images.length ? { completedAt: new Date().toISOString() } : {}),
+  };
+  try {
+    writeFreePracticeRound(freeScope, next);
+    freeRound = next;
+    matchedIds.value = ids;
+    pendingFreeMatch = null;
+    freeSaveError.value = null;
+    return true;
+  } catch {
+    freeSaveError.value = "复习进度还没保存，请再试一次";
+    return false;
+  }
+}
+
 async function persistGameCompletion(): Promise<void> {
+  if (freeMode.value) {
+    if (!freeScope || !freeRound || freeSaving.value) return;
+    freeSaving.value = true;
+    freeSaveError.value = null;
+    try {
+      await learningRepository.saveLearningAction(completeFreePracticeAction(freeScope, freeRound));
+      freeSaved.value = true;
+    } catch {
+      freeSaveError.value = "复习记录还没保存，请再试一次";
+    } finally {
+      freeSaving.value = false;
+    }
+    return;
+  }
   const alreadyCompleted = store.progress?.gameCompleted ?? false;
   const outcome = await store.saveCourseGame();
   if (outcome.saved && !alreadyCompleted) {
@@ -365,6 +476,7 @@ async function persistGameCompletion(): Promise<void> {
 }
 
 async function onRetrySave(): Promise<void> {
+  if (pendingFreeMatch && !saveFreeMatch()) return;
   if (!allMatched.value || isSaving.value) {
     return;
   }
@@ -374,6 +486,18 @@ async function onRetrySave(): Promise<void> {
 function onPlayAgain(): void {
   if (isSaving.value) {
     return;
+  }
+  if (freeMode.value && freeScope) {
+    const next = newFreePracticeRound();
+    try {
+      writeFreePracticeRound(freeScope, next);
+    } catch {
+      freeSaveError.value = "暂时开不了新一局，请再试一次";
+      return;
+    }
+    freeRound = next;
+    freeSaved.value = false;
+    freeSaveError.value = null;
   }
   player.stop();
   isPlaying.value = false;
@@ -389,6 +513,10 @@ function onPlayAgain(): void {
 }
 
 function onFinish(): void {
+  if (freeMode.value) {
+    goHome();
+    return;
+  }
   releaseResources();
   uni.redirectTo({
     url: store.routeAfter("step-game"),

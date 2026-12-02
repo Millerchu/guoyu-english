@@ -5,6 +5,7 @@ import type {
   LearningStepId,
   MicrophoneSkipReason,
   OutboxAckResult,
+  QuestionAnswerPayload,
   SyncChange,
 } from "../repositories/types";
 
@@ -14,6 +15,7 @@ export const API_CODES = [
   "INVALID_ARGUMENT",
   "DEVICE_REVOKED",
   "EVENT_CONFLICT",
+  "ATTEMPT_CONFLICT",
   "EVENT_ID_REUSED",
   "STREAM_EPOCH_CHANGED",
   "EVENT_TOO_OLD",
@@ -48,6 +50,7 @@ export interface SyncPushEvent {
   readonly targetId?: string;
   readonly context?: LearningContext;
   readonly reason?: MicrophoneSkipReason;
+  readonly payload?: QuestionAnswerPayload;
 }
 
 export interface SyncPushRequest {

@@ -42,6 +42,13 @@
 
       <text v-if="hintText" class="home-hint" data-testid="home-hint" aria-live="polite">{{ hintText }}</text>
       <view v-if="connection.paired" class="home-actions">
+        <PrimaryCandyButton
+          v-if="freePracticeAvailable && (!store.progress || store.progress.allRequiredCompleted)"
+          label="自由复习"
+          variant="soft"
+          test-id="home-free-practice"
+          @click="openFreePractice"
+        />
         <picker
           v-if="connection.childIds.length > 1"
           :range="childLabels"
@@ -91,10 +98,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import { STEP_ROUTES, STEP_TITLES } from "../../learning/animals-lesson";
+import { cachedFreePracticeMedia, currentFreePracticeScope, FREE_PRACTICE_ROUTE } from "../../learning/free-practice";
 import { useConnectionStore } from "../../stores/connection";
 import { useLearningStore } from "../../stores/learning";
 
@@ -103,6 +111,26 @@ const PARENT_LONG_PRESS_MS = 800;
 const store = useLearningStore();
 const connection = useConnectionStore();
 const parentEntryVisible = ref(false);
+const freePracticeAvailable = ref(false);
+let practiceCheck = 0;
+
+async function refreshFreePractice(): Promise<void> {
+  const check = ++practiceCheck;
+  freePracticeAvailable.value = false;
+  try {
+    const scope = currentFreePracticeScope();
+    if (scope && await cachedFreePracticeMedia() && check === practiceCheck
+        && currentFreePracticeScope()?.storageKey === scope.storageKey) {
+      freePracticeAvailable.value = true;
+    }
+  } catch {
+    // 浏览器可能清理了缓存，下次回首页再检查。
+  }
+}
+
+watch(() => [connection.paired, connection.selectedChildId, connection.mediaReady], () => {
+  void refreshFreePractice();
+});
 let parentHoldTimer: ReturnType<typeof setTimeout> | undefined;
 const childLabels = computed(() => connection.childIds.map((_, index) => `儿童 ${index + 1}`));
 const selectedChildIndex = computed(() => Math.max(0, connection.childIds.findIndex((id) => id === connection.selectedChildId)));
@@ -185,6 +213,7 @@ onShow(() => {
   parentEntryVisible.value = false;
   cancelParentHold();
   void store.refresh();
+  void refreshFreePractice();
   connection.start();
 });
 
@@ -220,6 +249,10 @@ function hideParentEntry(): void {
 function openParentCenter(): void {
   parentEntryVisible.value = false;
   uni.navigateTo({ url: "/pages/parent/index" });
+}
+
+function openFreePractice(): void {
+  uni.navigateTo({ url: FREE_PRACTICE_ROUTE });
 }
 
 function openCalendar(): void {

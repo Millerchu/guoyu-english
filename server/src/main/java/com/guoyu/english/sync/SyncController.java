@@ -82,6 +82,7 @@ public class SyncController {
                 PushEvent event = json.readerFor(PushEvent.class)
                         .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
                                 DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
+                        .without(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                         .readValue(node);
                 results.add(service.accept(device, batch.streamEpoch(), event));
             } catch (JsonProcessingException ex) {

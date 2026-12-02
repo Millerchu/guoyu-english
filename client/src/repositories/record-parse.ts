@@ -11,7 +11,7 @@ import type {
   PullChangeRecord,
   PullCursorRecord,
 } from "./local-database";
-import type { LearningContext, LearningEventType, LearningStepId, MicrophoneSkipReason, OutboxAckResult } from "./types";
+import type { LearningContext, LearningEventType, LearningStepId, MicrophoneSkipReason, OutboxAckResult, QuestionAnswerPayload, QuestionSelection } from "./types";
 
 const STEP_IDS: readonly LearningStepId[] = [
   "step-listen",
@@ -21,7 +21,7 @@ const STEP_IDS: readonly LearningStepId[] = [
   "step-game",
 ];
 
-const EVENT_TYPES: readonly LearningEventType[] = ["STEP_FINISHED", "STEP_SKIPPED", "GAME_FINISHED"];
+const EVENT_TYPES: readonly LearningEventType[] = ["STEP_FINISHED", "STEP_SKIPPED", "GAME_FINISHED", "QUESTION_ANSWERED", "PRACTICE_FINISHED"];
 
 const STAR_RULES: readonly EstimatedStarRule[] = [
   "SPEAK_STAR",
@@ -32,6 +32,8 @@ const STAR_RULES: readonly EstimatedStarRule[] = [
 const ACK_RESULTS: readonly OutboxAckResult[] = ["ACCEPTED", "DUPLICATE", "REJECTED"];
 
 const OUTBOX_STATUSES: readonly OutboxRecord["status"][] = ["PENDING", ...ACK_RESULTS];
+
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const TOKEN = /^[A-Za-z0-9._:-]+$/;
 
@@ -94,10 +96,53 @@ function readOptionalContext(source: Record<string, unknown>, store: string): Le
   if (value === undefined || value === null) {
     return undefined;
   }
-  if (value === "COURSE") {
+  if (value === "COURSE" || value === "FREE") {
     return value;
   }
   throw new StorageCorruptError(store);
+}
+
+export function parseQuestionSelection(value: unknown): QuestionSelection {
+  if (!isRecord(value) || !Array.isArray(value.selectedOptionIds) || value.selectedOptionIds.length !== 1) {
+    throw new InvalidArgumentError("selectedOptionIds");
+  }
+  const optionId = parseToken(value.selectedOptionIds[0], "selectedOptionIds", 80);
+  const sessionId = parseToken(value.sessionId, "sessionId", 36);
+  if (!optionId.startsWith("opt-") || optionId.length === 4 || !UUID_PATTERN.test(sessionId)) {
+    throw new InvalidArgumentError("questionAnswer");
+  }
+  return {
+    taskId: parseToken(value.taskId, "taskId", 100),
+    questionId: parseToken(value.questionId, "questionId", 80),
+    questionVersion: parseVersion(value.questionVersion),
+    lexemeId: parseToken(value.lexemeId, "lexemeId", 80),
+    selectedOptionIds: [optionId],
+    sessionId,
+  };
+}
+
+function readAnswer(source: Record<string, unknown>, store: string): QuestionAnswerPayload | undefined {
+  if (source.eventType !== "QUESTION_ANSWERED" && source.payload == null) return undefined;
+  const payload = readRecord(source.payload, store);
+  const attemptGroupId = readToken(payload, "attemptGroupId", store, 36);
+  const attemptId = readToken(payload, "attemptId", store, 36);
+  if (source.eventType !== "QUESTION_ANSWERED" || source.context !== "COURSE"
+      || source.stepId !== "step-recognize" || source.targetId !== payload.questionId
+      || payload.activityType !== "RECOGNIZE" || !UUID_PATTERN.test(attemptGroupId) || !UUID_PATTERN.test(attemptId)) {
+    throw new StorageCorruptError(store);
+  }
+  try {
+    return {
+      ...parseQuestionSelection(payload),
+      activityType: "RECOGNIZE",
+      attemptGroupId,
+      attemptId,
+      attemptNo: readPositiveInt(payload, "attemptNo", store),
+      deviceActionSeq: readPositiveInt(payload, "deviceActionSeq", store),
+    };
+  } catch {
+    throw new StorageCorruptError(store);
+  }
 }
 
 function readSkipReason(source: Record<string, unknown>, store: string): MicrophoneSkipReason | undefined {
@@ -231,10 +276,12 @@ export function parseOutboxRecord(value: unknown): OutboxRecord {
   }
   const context = readOptionalContext(source, "outbox");
   const reason = readSkipReason(source, "outbox");
+  const payload = readAnswer(source, "outbox");
   return {
     ...actionContext(source, "outbox"),
     ...(context ? { context } : {}),
     ...(reason ? { reason } : {}),
+    ...(payload ? { payload } : {}),
     eventId: readToken(source, "eventId", "outbox", 80),
     seq: readPositiveInt(source, "seq", "outbox"),
     stepId: readStepId(source, "outbox"),
@@ -333,10 +380,12 @@ export function parseAckJournalRecord(value: unknown): AckJournalRecord {
   }
   const context = readOptionalContext(source, "ackJournal");
   const reason = readSkipReason(source, "ackJournal");
+  const payload = readAnswer(source, "ackJournal");
   return {
     ...actionContext(source, "ackJournal"),
     ...(context ? { context } : {}),
     ...(reason ? { reason } : {}),
+    ...(payload ? { payload } : {}),
     settlementJson: typeof source.settlementJson === "string" ? source.settlementJson : undefined,
     eventId: readToken(source, "eventId", "ackJournal", 80),
     result,

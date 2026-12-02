@@ -107,6 +107,6 @@ public interface ParentDashboardMapper {
     @Select("SELECT COALESCE(MAX(seq), 0) FROM sync_change_log WHERE child_id = #{childId}")
     long findLastSyncCursor(@Param("childId") long childId);
 
-    @Select("SELECT MAX(occurred_at) FROM learning_event WHERE child_id = #{childId}")
+    @Select("SELECT MAX(occurred_at) FROM learning_event WHERE child_id = #{childId} AND context = 'COURSE'")
     OffsetDateTime findLastEventOccurredAt(@Param("childId") long childId);
 }
