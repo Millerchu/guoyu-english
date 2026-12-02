@@ -4,7 +4,7 @@
 
 ## 现状与目标
 
-- S03 已加入 `docker-compose.yml`、`.env.example`、Nginx 配置，以及服务端和 H5 的镜像构建文件。这是本机可检查的编排，不是家庭 NAS 已验收，也不是公网入口。备份脚本仍留给 S21，恢复未验证。
+- S03 已加入 `docker-compose.yml`、`.env.example`、Nginx 配置，以及服务端和 H5 的镜像构建文件。S21 的本机备份脚本见 [备份说明](backup/README.md)。家庭 NAS 和恢复未验收。
 - 目标是家庭 NAS 上的 PostgreSQL 16+、Spring Boot 服务、Nginx H5 / API / 媒体入口，可按需要加入备份任务。
 - NAS 挂载路径、CPU 架构、可用端口和证书能力需实际核对；`/volume/docker/guoyu-english` 是示例，不能当成当前用户真实路径。
 

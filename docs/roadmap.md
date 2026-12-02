@@ -51,7 +51,7 @@
 | S18 | 服务端判题 | 已合并 | [#15](https://github.com/Millerchu/guoyu-english/pull/15) | Codex | 2026-12-02 |
 | S19 | 不计星的自由复习 | 已合并 | [#15](https://github.com/Millerchu/guoyu-english/pull/15) | Codex | 2026-12-02 |
 | S20 | 默认关闭的录音上传 | 已合并 | [#16](https://github.com/Millerchu/guoyu-english/pull/16) | Codex | 2026-12-03 |
-| S21 | 每日备份 | 可开始 | | | |
+| S21 | 每日备份 | 进行中 | | Codex | |
 | S22 | 新代次恢复 | 等待依赖 | | | |
 | S23 | 一本自制短绘本 | 可开始 | | | |
 | S24 | 一组自然拼读 | 可开始 | | | |
@@ -548,6 +548,8 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 验收标准：对本地 Compose 跑通一次。PR 写明恢复未验证。
 - 不要碰：业务代码、真实 NAS。
 - 风险：输出里不要带 `.env` 的值。
+- 实施：[备份命令和清单格式](../deploy/backup/README.md)。备份数据库、清单引用的课程媒体、符合条件的私有录音及删除墓碑，另存独立控制副本。备份默认保留 30 天。
+- 本机验证（2026-12-03）：隔离 Compose 上通过 PostgreSQL 16 导出和归档读取、清单校验、READY 录音及独立墓碑筛选、并行互斥和 30 天轮转。媒体哈希故意损坏时，脚本保留上一份备份并恢复应用服务。恢复未验证，家庭 NAS 未验收。
 
 ## S22 恢复代次
 
