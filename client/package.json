@@ -42,7 +42,8 @@
     "check:repository": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/check-repository.mts",
     "check:storage": "node --import ./scripts/register-ts.mjs --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test scripts/check-storage.mts",
     "check:s10": "node --import ./scripts/register-ts.mjs --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test scripts/check-s10.mts",
-    "check:s12": "node --import ./scripts/register-ts.mjs --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test scripts/check-s12.mts"
+    "check:s12": "node --import ./scripts/register-ts.mjs --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test scripts/check-s12.mts",
+    "check:s15": "node --import ./scripts/register-ts.mjs --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test scripts/check-s15.mts"
   },
   "dependencies": {
     "@dcloudio/uni-app": "3.0.0-5020620260917001",

@@ -1,11 +1,13 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { createContentPackApi } from "../api/content-packs";
 import { ApiResponseError, DeviceRevokedError, NetworkError, RetryAfterError, SyncRejectedError } from "../api/errors";
 import { createDeviceLearningApi, devicePlatform, platformApiOptions } from "../api/device-learning";
-import { createSyncHttpTransport } from "../api/sync-transport";
+import { createSyncHttpTransport, type SyncHttpTransportOptions } from "../api/sync-transport";
 import { findAnimalsLessonContent, listAnimalsMediaKeys } from "../learning/animals-lesson";
 import { getOrCreateDeviceId, readDeviceSession, saveDeviceSession, type DeviceSession } from "../learning/device-session";
-import { prepareMediaAssets } from "../media/media-assets";
+import type { PreparedTodayTask } from "../learning/prepared-task";
+import { installContentPack, supportsContentPackCache } from "../media/content-pack-cache";
 import { learningRepository } from "../repositories/platform";
 import { pullScope } from "../repositories/task-activity";
 import { backoffDelayMs } from "../sync/backoff";
@@ -94,11 +96,22 @@ export const useConnectionStore = defineStore("connection", () => {
     retryTimer = setTimeout(() => { void sync(); }, delayMs);
   }
 
-  function prepareMedia(): void {
-    if (mediaReady.value || mediaPreparation) return;
-    mediaPreparation = prepareMediaAssets(listAnimalsMediaKeys())
-      .then((result) => { mediaReady.value = result.cacheSupported && result.failedKeys.length === 0; })
-      .catch(() => { mediaReady.value = false; })
+  function prepareMedia(task: PreparedTodayTask, options: SyncHttpTransportOptions): void {
+    if (mediaPreparation || devicePlatform() !== "H5" || !supportsContentPackCache()) return;
+    mediaPreparation = (async () => {
+      const api = createContentPackApi(options);
+      const appVersion = uni.getAppBaseInfo?.()?.appVersion ?? "0.0.0";
+      const pack = await api.findForLesson(task.childId, task.lessonId, task.lessonVersion, appVersion);
+      if (!pack) return;
+      const manifest = await api.manifest(pack);
+      const paths = new Set(manifest.assets.map((asset) => asset.path));
+      if (!listAnimalsMediaKeys().every((path) => paths.has(path))) return;
+      await installContentPack(manifest);
+      mediaReady.value = true;
+    })()
+      .catch(() => {
+        // 资源更新在下一次在线同步时重试，播放入口继续使用已安装包。
+      })
       .finally(() => { mediaPreparation = null; });
   }
 
@@ -116,7 +129,6 @@ export const useConnectionStore = defineStore("connection", () => {
     const task = await createDeviceLearningApi(options).today(session.selectedChildId);
     if (!findAnimalsLessonContent(task.lessonId, task.lessonVersion)) throw new SyncRejectedError("UNSUPPORTED_LESSON");
     saveDeviceSession({ ...bound, task });
-    prepareMedia();
     await learning.refresh();
 
     const runner = createSyncRunner(learningRepository, transport);
@@ -124,6 +136,7 @@ export const useConnectionStore = defineStore("connection", () => {
     const childId = String(session.selectedChildId);
     const cursor = await learningRepository.readPullCursor(pullScope(epoch, childId));
     await runner.pull({ childId, streamEpoch: epoch, cursor, limit: 100 });
+    prepareMedia(task, options);
     status.value = "";
     attempt = 0;
   }

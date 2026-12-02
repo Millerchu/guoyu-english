@@ -98,6 +98,8 @@ Push 请求使用 `schemaVersion`、`streamEpoch` 和 `events`。重试沿用原
 
 H5 数据库名是 `guoyu-english`。Android 请求的库路径是应用私有的 `_doc/guoyu-english.db`。`ANDROID_SQLITE_DEVICE_VERIFIED` 固定为 `false`：自动化测试用注入的 SQLite 执行同一条 SQL，没有 Android 真机、模拟器或 HBuilderX 打包结果。
 
+H5 在线同步后为当天课程检查资源包版本。资源文件进入独立的 Cache Storage 缓存，确认大小、MIME 和 SHA-256 后才发布该缓存。播放优先读取最新的完整版本，也兼容此前缓存的素材。包空间上限为 300 MiB，可查询浏览器配额时为现有数据预留 50 MiB 余量。原生资源包落盘、跨日预下载和 H5 离线冷启动属于后续验收。
+
 客户端只做三件事：
 
 1. **本地先写**：学习动作 → 同事务写本地状态 + outbox（不可拆，拆了就会丢记录）。
@@ -128,11 +130,14 @@ npm run check:repository
 npm run check:storage
 npm run check:s10
 npm run check:s12
+npm run check:s15
 npm run dev:h5
 npm run build:h5
 ```
 
 `check:storage` 覆盖事务回滚、重试不换 `eventId`、Pull 中途失败不推进游标。它使用 Node 内置的 `node:sqlite` 和 `fake-indexeddb`，不能代替浏览器或 Android 真机。
+
+`check:s15` 覆盖资源校验、下载中断、配额失败、已安装版本保留与目录分页。
 
 本机 H5 开发服务器将 `/api/` 代理到 `GUOYU_DEV_API_ORIGIN`，默认是 `http://127.0.0.1:8080`。H5 发布包使用同源的 `/api/` 与 `/media/`。Android 构建时用 `VITE_GUOYU_SERVER_ORIGIN` 配置设备信任的 HTTPS 源地址。
 

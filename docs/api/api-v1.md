@@ -25,7 +25,20 @@
 
 `assignments` 每项含 `taskId`、`learningDay`、UTC 时间 `issuedAt`、`activeFrom`、`activeUntil`、`snapshotHash` 和 `snapshot`。生效区间包含起点，排除终点。未来任务可早于 `activeFrom` 发行。同一儿童同一天重复领取返回原快照与哈希。范围无效或设备未绑定该儿童返回 400 `INVALID_ARGUMENT`，无效或已撤销的设备令牌返回 401 `DEVICE_REVOKED`。
 
-已发行的旧三步快照按原步骤完成。S12 起新发行的 `animals-001` 版本 1 任务必做步骤为五步（`step-listen`、`step-speak`、`step-recognize`、`step-read`、`step-game`）。当前 H5 首页通过 `/home/today` 取当天任务，并从 Pull 读取进度和奖励。课程图片和音频通过相对存储键从同源 `/media/` 获取。资源包清单与校验属于 S15。
+已发行的旧三步快照按原步骤完成。S12 起新发行的 `animals-001` 版本 1 任务必做步骤为五步（`step-listen`、`step-speak`、`step-recognize`、`step-read`、`step-game`）。当前 H5 首页通过 `/home/today` 取当天任务，并从 Pull 读取进度和奖励。
+
+## 资源包
+
+| 方法与路径 | 权限及输入 | 成功响应的 `data` |
+| --- | --- | --- |
+| GET `/content/packs?childId=&cursor=` | 设备令牌，须绑定指定儿童。首页省略 `cursor` | `packs`、`nextCursor` |
+| GET `/content/packs/{packId}/manifest?version=` | 设备令牌，指定正整数版本 | 资源包版本信息及 `assets` |
+
+版本信息含 `packId`、`version`、`lessonId`、`lessonVersion`、`minAppVersion`。目录按包 ID 升序、同包按版本降序分页，每页最多 20 条。下一页传回原 `nextCursor`，末页为 `null`。目录游标用于资源包查询。
+
+`assets` 每项含相对路径 `path`、字节数 `size`、小写十六进制 `sha256` 和 `mime`，文件由同源 `/media/{path}` 提供。当前发布 `animals-l0` 版本 1，对应 `animals-001` 版本 1。版本的文件元数据在发布时冻结。素材变更时发布新路径及包版本。
+
+参数无效或设备未绑定指定儿童返回 400 `INVALID_ARGUMENT`，设备令牌失效返回 401 `DEVICE_REVOKED`，指定版本不存在返回 409 `PACK_VERSION_EXPIRED`。H5 读取目录后领取与当天课节匹配的指定版本。失败时继续使用已安装资源，并在下次在线同步重新读取目录。
 
 ## 同步
 
