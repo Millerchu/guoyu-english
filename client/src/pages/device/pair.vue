@@ -24,6 +24,7 @@
         loading-label="正在连接…"
         @click="submit"
       />
+      <PrimaryCandyButton label="使用本地恢复码" variant="soft" @click="openRecovery" />
       <text v-if="connection.status" class="pair-feedback" data-testid="device-pair-status" aria-live="polite">
         {{ connection.status }}
       </text>
@@ -39,6 +40,10 @@ import { useConnectionStore } from "../../stores/connection";
 
 const connection = useConnectionStore();
 const code = ref("");
+
+function openRecovery(): void {
+  uni.navigateTo({ url: "/pages/device/recovery" });
+}
 
 async function submit(): Promise<void> {
   if (code.value.trim().length !== 8 || !await connection.pair(code.value)) return;

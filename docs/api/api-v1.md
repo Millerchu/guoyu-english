@@ -48,7 +48,7 @@
 
 | 方法与路径 | 请求 | 成功响应的 `data` |
 | --- | --- | --- |
-| GET `/sync/status` | 无查询参数 | `streamEpoch` |
+| GET `/sync/status` | 无查询参数 | `streamEpoch`、`authGeneration` |
 | POST `/sync/push` | `schemaVersion: 2`、`streamEpoch`、`events`，最多 100 条且 UTF-8 正文不超过 256 KiB | `streamEpoch`、逐条 `results` |
 | GET `/sync/pull` | `childId`、`streamEpoch`、`cursor`（首次用 `0`）、`limit`（1–500，服务端单页最多 20 条） | `streamEpoch`、`changes`、字符串 `nextCursor`、`hasMore` |
 
@@ -68,7 +68,21 @@ Pull 条目包含递增 `seq`、`resource`、`operation`（`UPSERT` 或 `DELETE`
 | `daily_speak_skip:{childId}:{learningDay}:{sentenceId}` | `eventId`、`learningDay`、`targetId`、`reason`，回显跳过的句子。同一句存在 `SPEAK_STAR` 时回显已跟读 |
 | `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
 | `free_practice:{eventId}` | `context: "FREE"`、`lessonId`、`occurredAt`，记录已完成的自由复习 |
+| `book_progress:{bookId}:{bookVersion}` | `bookId`、`bookVersion`、有效 `itemIds`、整本 `completed`、`rereadCount` |
 | `speech_record:{recordingId}` | 仅含 `recordingId`。`UPSERT` 表示已发布私有录音，`DELETE` 表示该 ID 已永久删除 |
+
+### S22 恢复
+
+- `POST /parent/recovery` 接收 NAS 本地生成的 `code` 和 `newPin`。一次性码有效十分钟。原子消费并轮换旧设备、家长会话及配对码，返回短期家长会话用于重新配对。
+- 在配置独立控制卷的部署上，正常 Push 已接受的 ACK 附 `receipt`。重复 ACK 使用原接受时间和代次签发相同凭据。旧 ACK 的凭据验证期为原接受后 30 天。
+- `POST /parent/recovery-replays` 由重绑原设备并验证 PIN 的家长提交 `{streamEpoch, items: [{event, receipt?}]}`。逐条返回 `eventId`、`code` 和获准时的至多 15 分钟 `replayToken`。批准绑定当前代次、原设备、儿童和完整事件。缺凭据的待同步事件继续适用普通时间窗。
+- `POST /sync/replay` 使用重绑后的设备令牌，正文同上并为每条附批准的 `replayToken`。仍以 100 条和 256 KiB 为上限，逐条返回 ACK。保留 `eventId`、`occurredAt` 和原奖励键，随后 Pull 新代次收敛。独立控制卷中已显式撤销的设备、签名或事件载荷不符、儿童已解绑、批准到期和超窗的未确认事件均拒绝。
+
+### S23 绘本点读
+
+`GET /books/current` 使用设备令牌，返回当前发布的 `bookId`、`version`、`title`、`titleZh`、有序 `items` 以及可校验播放文件的 `assets`。每个必读项包含 `pageId`、`itemId`、`pageNumber`、英文 `text`、图片和音频相对路径，以及时长 `durationMs`。H5 成功校验全套文件后缓存该版本。
+
+点读事件使用 `BOOK_PAGE_READ`、`stepId=step-book`、`context=FREE` 和 `targetId=itemId`。正文的 `bookRead` 含 `bookId`、`bookVersion`、`pageId`、`itemId`、`playbackId`（与 `eventId` 相同）、`playbackResult=ended`、UTC `startedAt`、UUID `sessionId` 及可选 `readingCycleId`。客户端仅在对应可听音频自然结束时写入 outbox。服务端校验内容版本、必读项和播放时间，按儿童合并各设备的阅读记录。同一版本齐备后可计入首次整本完成，同书跨版本总本数最多为 1。显式重读轮次另计。绘本点读无课程奖励。
 
 ### S18 认一认作答
 

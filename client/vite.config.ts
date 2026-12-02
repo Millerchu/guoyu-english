@@ -13,6 +13,7 @@ function contentTypeFor(filePath: string): string {
   if (ext === ".svg") {
     return "image/svg+xml; charset=utf-8";
   }
+  if (ext === ".webp") return "image/webp";
   if (ext === ".mp3") {
     return "audio/mpeg";
   }

@@ -112,7 +112,7 @@ class ParentDashboardServiceTest {
                         deviceMapper(List.of(deviceRow)),
                         bindingMapper(List.of(11L)),
                         sessionMapper(sessionRow),
-                        clock),
+                        clock, new com.guoyu.english.recovery.RecoveryControl("")),
                 dashboardMapper,
                 clock,
                 JSON);
@@ -175,7 +175,8 @@ class ParentDashboardServiceTest {
         ParentDashboardService service = new ParentDashboardService(
                 new ParentAuthenticator(sessions, clock),
                 childMapper(List.of(childRow(1L, 10L, "果果", "Asia/Shanghai"))),
-                new DeviceAdministrationService(deviceMapper(List.of()), bindingMapper(List.of()), sessions, clock),
+                new DeviceAdministrationService(deviceMapper(List.of()), bindingMapper(List.of()), sessions, clock,
+                        new com.guoyu.english.recovery.RecoveryControl("")),
                 (ParentDashboardMapper) Proxy.newProxyInstance(
                         ParentDashboardMapper.class.getClassLoader(),
                         new Class<?>[] {ParentDashboardMapper.class},

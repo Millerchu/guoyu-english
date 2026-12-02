@@ -24,6 +24,7 @@ from uuid import uuid4
 REPOSITORY = Path(__file__).resolve().parents[2]
 UUID_NAME = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 TOMBSTONE = re.compile(UUID_NAME + r"\.deleted")
+RECOVERY_FILE = re.compile(r"receipt-key|" + UUID_NAME + r"\.revoked")
 RECORDING = re.compile(UUID_NAME + r"\.audio")
 MEDIA_KEY = re.compile(r"[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*")
 BACKUP_NAME = re.compile(r"guoyu-(\d{8}T\d{6}Z)-[0-9a-f]{8}")
@@ -196,7 +197,7 @@ def checked_copy(source, destination, expected):
     return actual
 
 
-def copy_archive(server, root, staging, prefix, expected=None):
+def copy_archive(server, root, staging, prefix, expected=None, names=TOMBSTONE):
     """Read the stopped container's mounts without extracting unlisted files or links."""
     pending = None if expected is None else expected.copy()
     entries = {}
@@ -208,7 +209,7 @@ def copy_archive(server, root, staging, prefix, expected=None):
                     relative = PurePosixPath(member.name).as_posix()
                     check = expected.get(relative) if expected is not None else None
                     if pending is None:
-                        if not TOMBSTONE.fullmatch(relative):
+                        if not names.fullmatch(relative):
                             continue
                     elif check is None:
                         continue
@@ -227,6 +228,46 @@ def copy_archive(server, root, staging, prefix, expected=None):
             process.terminate()
             raise
     return entries
+
+
+def mirror_recovery_control(db, server, staging, control):
+    entries = copy_archive(server, CONTROL_ROOT, staging, "recovery", names=RECOVERY_FILE)
+    for name, entry in entries.items():
+        mirror = control / name
+        source = staging / entry["path"]
+        if name == "receipt-key" and entry["sizeBytes"] != 32:
+            raise BackupError("接收凭据密钥长度无效")
+        if not mirror.exists() and not mirror.is_symlink():
+            with tempfile.NamedTemporaryFile(dir=control, prefix=".copy-") as partial:
+                with source.open("rb") as captured:
+                    shutil.copyfileobj(captured, partial)
+                sync_file(partial)
+                os.link(partial.name, mirror)
+        if mirror.is_symlink() or not mirror.is_file() or mirror.read_bytes() != source.read_bytes():
+            raise BackupError("独立恢复控制副本与当前密钥或撤销记录冲突")
+    if "receipt-key" in entries:
+        current = database(db, ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-c",
+                           "SELECT auth_generation FROM family_account"],
+                           "无法读取凭证代次", stdout=subprocess.PIPE, encoding="ascii").stdout.strip()
+        if current:
+            target = control / "auth-generation"
+            if target.is_symlink():
+                raise BackupError("凭证代次副本必须为普通文件")
+            previous = int(target.read_text(encoding="ascii")) if target.exists() else 0
+            if int(current) < previous:
+                raise BackupError("当前凭证代次落后于独立控制副本")
+            with tempfile.NamedTemporaryFile(dir=control, prefix=".generation-", delete=False) as partial:
+                temporary = Path(partial.name)
+                try:
+                    partial.write((current + "\n").encode("ascii"))
+                    sync_file(partial)
+                    temporary.replace(target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+    sync_directory(control)
+    if entries:
+        shutil.rmtree(staging / "recovery")
+    return entries.get("receipt-key", {}).get("sha256")
 
 
 def merge_tombstones(staging, control, tombstones):
@@ -256,10 +297,12 @@ def merge_tombstones(staging, control, tombstones):
                 raise BackupError("删除控制副本与当前墓碑内容冲突，已保留独立副本")
 
 
-def publish_backup(staging, destination, project, when, files):
+def publish_backup(staging, destination, project, when, files, control_fingerprint=None):
     manifest_path = staging / "manifest.json"
     manifest = {"formatVersion": 1, "project": project, "createdAtUtc": when.strftime(NAME_TIME),
                 "files": sorted(files, key=lambda entry: entry["path"])}
+    if control_fingerprint:
+        manifest["controlFingerprint"] = control_fingerprint
     encoded = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     # Sync directories after their contents and before publishing the completed backup.
     for path, data in ((manifest_path, encoded), (staging / "manifest.sha256",
@@ -321,6 +364,7 @@ def backup(args):
                 files = [dump_database(database_id, staging)]
                 media = expected_files(database_id, MEDIA_QUERY, MEDIA_KEY)
                 audio = expected_files(database_id, RECORDING_QUERY, RECORDING)
+                fingerprint = mirror_recovery_control(database_id, server, staging, control)
                 tombstones = copy_archive(server, CONTROL_ROOT, staging, "tombstones")
                 merge_tombstones(staging, control, tombstones)
                 audio = {f"audio/{name}": check for name, check in audio.items()
@@ -331,7 +375,7 @@ def backup(args):
                 if (inspect(server, "{{.State.Running}}") != "false"
                         or inspect(server, "{{.State.StartedAt}}") != started_at):
                     raise BackupError("备份期间服务被启动，已放弃发布这份备份")
-                publish_backup(staging, final, project, when, files)
+                publish_backup(staging, final, project, when, files, fingerprint)
         finally:
             if staging.exists():
                 shutil.rmtree(staging)

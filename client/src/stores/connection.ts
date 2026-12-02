@@ -122,12 +122,16 @@ export const useConnectionStore = defineStore("connection", () => {
     const options = platformApiOptions(devicePlatform(), session.binding.deviceToken);
     const transport = createSyncHttpTransport(options);
     const epoch = await transport.status();
-    if (session.streamEpoch && session.streamEpoch !== epoch) throw new SyncRejectedError("STREAM_EPOCH_CHANGED");
+    const epochChanged = !!session.streamEpoch && session.streamEpoch !== epoch;
+    if (epochChanged) {
+      saveDeviceSession({ ...session, task: null });
+      await learningRepository.holdBeforeRecovery();
+    }
     const bound = { ...session, streamEpoch: epoch };
-    if (!session.streamEpoch) saveDeviceSession(bound);
+    if (!session.streamEpoch || epochChanged) saveDeviceSession(bound);
 
     const runner = createSyncRunner(learningRepository, transport);
-    await runner.push(epoch, session.binding.childIds);
+    if (!epochChanged) await runner.push(epoch, session.binding.childIds);
 
     const task = await createDeviceLearningApi(options).today(session.selectedChildId);
     if (!findAnimalsLessonContent(task.lessonId, task.lessonVersion)) throw new SyncRejectedError("UNSUPPORTED_LESSON");
@@ -138,7 +142,7 @@ export const useConnectionStore = defineStore("connection", () => {
     const cursor = await learningRepository.readPullCursor(pullScope(epoch, childId));
     await runner.pull({ childId, streamEpoch: epoch, cursor, limit: 100 });
     prepareMedia(task, options);
-    status.value = "";
+    status.value = epochChanged ? "家庭服务已恢复，家长可在家长中心检查待补回的学习记录" : "";
     attempt = 0;
   }
 

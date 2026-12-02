@@ -268,7 +268,8 @@ function parseSettlement(item: Record<string, unknown>, epoch: string): EventSet
     }
     return { grantKey: grant.grantKey, status: grant.status as "CONFIRMED", delta: grant.delta };
   });
-  return { streamEpoch: epoch, commitCursor: item.commitCursor, grantOutcomes };
+  return { streamEpoch: epoch, commitCursor: item.commitCursor, grantOutcomes,
+    ...(typeof item.receipt === "string" ? { receipt: item.receipt } : {}) };
 }
 
 function parsePullData(data: unknown): SyncPullResponseData {

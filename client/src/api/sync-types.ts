@@ -1,8 +1,9 @@
 import type {
+  BookRead,
   EventSettlement,
   LearningContext,
   LearningEventType,
-  LearningStepId,
+  EventStepId,
   MicrophoneSkipReason,
   OutboxAckResult,
   QuestionAnswerPayload,
@@ -46,11 +47,12 @@ export interface SyncPushEvent {
   readonly occurredAt: string;
   readonly eventId: string;
   readonly eventType: LearningEventType;
-  readonly stepId: LearningStepId;
+  readonly stepId: EventStepId;
   readonly targetId?: string;
   readonly context?: LearningContext;
   readonly reason?: MicrophoneSkipReason;
   readonly payload?: QuestionAnswerPayload;
+  readonly bookRead?: BookRead;
 }
 
 export interface SyncPushRequest {

@@ -103,6 +103,8 @@ class S12SyncRulesTest {
                         case "change":
                         case "rewardSummary":
                         case "settle":
+                        case "stampReceipt":
+                        case "acceptedAt":
                         case "sticker":
                             return null;
                         case "lastSeq":
@@ -114,7 +116,8 @@ class S12SyncRulesTest {
 
         DailyRewards rewards = new DailyRewards(mapper, JSON);
         TimeSource clock = () -> now;
-        SyncService service = new SyncService(mapper, rewards, clock, JSON);
+        SyncService service = new SyncService(mapper, rewards, clock, JSON, null,
+                new com.guoyu.english.recovery.RecoveryProofs(new com.guoyu.english.recovery.RecoveryControl("")));
         DevicePrincipal device = new DevicePrincipal(1L, deviceId);
 
         // 非法事件形状直接拒绝

@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.guoyu.english.book.BookRead;
 import com.guoyu.english.common.persistence.Timestamps;
 import com.guoyu.english.common.security.Digests;
 import com.guoyu.english.course.application.LessonQueryService;
@@ -479,6 +480,47 @@ class SyncLedgerTest {
         assertThat(read("/pull?streamEpoch=" + epoch + "&childId=" + child, token, 200).at("/data/changes"))
                 .filteredOn(change -> change.path("resource").asText().startsWith("free_practice:"))
                 .singleElement().satisfies(change -> assertThat(change.at("/value/context").asText()).isEqualTo("FREE"));
+    }
+
+    @Test
+    void pictureBookRequiresEveryItemAndCountsOneBookAcrossDevicesAndRereads() throws Exception {
+        long family = db.queryForObject("insert into family_account default values returning id", Long.class);
+        long child = child(family);
+        String first = device(family, child);
+        String second = device(family, child);
+        String epoch = read("/status", first, 200).at("/data/streamEpoch").asText();
+        Instant time = Instant.now().minusSeconds(20);
+
+        PushEvent last = bookRead(child, time, 6, "ended", null);
+        assertThat(status(push(first, epoch, last))).isEqualTo("ACCEPTED");
+        assertThat(status(push(first, epoch, last))).isEqualTo("DUPLICATE");
+        assertThat(status(push(first, epoch, bookRead(child, time, 1, "stopped", null)))).isEqualTo("REJECTED");
+        assertThat(count("book_first_completion")).isZero();
+        for (int page = 1; page <= 5; page++) {
+            assertThat(status(push(second, epoch, bookRead(child, time.minusSeconds(page), page, "ended", null))))
+                    .isEqualTo("ACCEPTED");
+        }
+        assertThat(count("book_first_completion")).isOne();
+
+        UUID cycle = UUID.randomUUID();
+        for (int page = 1; page <= 6; page++) {
+            assertThat(status(push(first, epoch, bookRead(child, time.plusSeconds(page), page, "ended", cycle))))
+                    .isEqualTo("ACCEPTED");
+        }
+        assertThat(count("book_first_completion")).isOne();
+        assertThat(count("book_reread_completion")).isOne();
+        assertThat(db.queryForList("select distinct context from learning_event where step_id='step-book'",
+                String.class)).containsExactly("FREE");
+        assertThat(count("star_ledger")).isZero();
+        assertThat(count("daily_step_progress")).isZero();
+    }
+
+    private static PushEvent bookRead(long child, Instant time, int page, String result, UUID cycle) {
+        UUID id = UUID.randomUUID();
+        String item = "line-0" + page;
+        BookRead fact = new BookRead("little-cat-finds-home", 1, "page-0" + page, item, id, result,
+                time.minusSeconds(12), UUID.randomUUID(), cycle);
+        return new PushEvent(id.toString(), child, time, "BOOK_PAGE_READ", "step-book", item, "FREE", null, null, fact);
     }
 
     private void answerAll(String token, String epoch, long child, Instant time, String taskId) throws Exception {

@@ -45,6 +45,8 @@ guoyu:
     recording-root: ${RECORDING_ROOT:/data/recordings}
     control-root: ${RECOVERY_CONTROL_ROOT:/data/recovery-control}
     ffprobe: ${FFPROBE_PATH:ffprobe}
+  recovery:
+    control-root: ${RECOVERY_CONTROL_ROOT:}
   auth:
     # 空字符串表示引导关闭。真实引导码只放环境变量，不写进仓库。
     bootstrap-code: ${GUOYU_BOOTSTRAP_CODE:}

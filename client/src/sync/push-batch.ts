@@ -84,6 +84,7 @@ export function toPushEvent(entry: OutboxEntry): SyncPushEvent {
     ...(entry.context !== undefined ? { context: entry.context } : {}),
     ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
     ...(entry.payload ? { payload: entry.payload } : {}),
+    ...(entry.bookRead ? { bookRead: entry.bookRead } : {}),
   };
   return event;
 }
