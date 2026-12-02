@@ -16,6 +16,10 @@ public final class Digests {
         return toHex(sha256(value == null ? "" : value));
     }
 
+    public static String sha256Hex(byte[] value) {
+        return toHex(sha256(value));
+    }
+
     /**
      * 先摘要再比较，避免明文长度差异走快速返回。
      */
@@ -26,8 +30,12 @@ public final class Digests {
     }
 
     private static byte[] sha256(String value) {
+        return sha256(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] sha256(byte[] value) {
         try {
-            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return MessageDigest.getInstance("SHA-256").digest(value);
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 不可用", exception);
         }

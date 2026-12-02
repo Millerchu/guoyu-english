@@ -50,7 +50,7 @@
 | S17 | 最小学习日历 | 已合并 | `739316f` | Antigravity | |
 | S18 | 服务端判题 | 已合并 | [#15](https://github.com/Millerchu/guoyu-english/pull/15) | Codex | 2026-12-02 |
 | S19 | 不计星的自由复习 | 已合并 | [#15](https://github.com/Millerchu/guoyu-english/pull/15) | Codex | 2026-12-02 |
-| S20 | 默认关闭的录音上传 | 可开始 | | | |
+| S20 | 默认关闭的录音上传 | 进行中 | | Codex | |
 | S21 | 每日备份 | 可开始 | | | |
 | S22 | 新代次恢复 | 等待依赖 | | | |
 | S23 | 一本自制短绘本 | 可开始 | | | |
@@ -169,6 +169,8 @@
 S01 就建好业务码枚举，后续阶段只引用，不改枚举名：`OK`、`INVALID_ARGUMENT`、`DEVICE_REVOKED`、`EVENT_CONFLICT`、`EVENT_ID_REUSED`、`INTERNAL_ERROR`。其余详设错误码在用到的阶段再追加，追加前先改本节。
 
 S18 在 Push 的逐条拒绝结果中沿用详设的 `ATTEMPT_CONFLICT`。
+
+S20 按详设 24.6 使用 `RECORDING_TOO_LARGE`（413）、`UNSUPPORTED_MEDIA_TYPE`（415）、`RECORDING_DELETED`（410）、`RECORDING_MISSING`（404）和 `FORBIDDEN`（403）。录音 PUT 新建时 HTTP 201，重试时 HTTP 200，两种响应都使用 `code=OK`。播放返回音频，删除成功返回 204。
 
 S15 实施详设 24.4 的 `PACK_VERSION_EXPIRED`（HTTP 409）。请求的资源包版本不可用时重新领取目录，本机已安装的包可继续播放。
 
@@ -534,6 +536,8 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 验收标准：默认拒绝上传，本地完成仍有效。删除后不能重新播放同一标识。
 - 不要碰：第三方评分、Git 里的真实录音。
 - 风险：先写墓碑再删文件。跨进程锁没做完就不要宣称删除竞态已通过。
+- 实施：录音接口、儿童级家长授权、私有录音卷和独立控制卷见 [API v1](api/api-v1.md#s20-私有录音) 与 [部署说明](../deploy/README.md#私有录音)。
+- 本机验证（2026-12-03）：Maven 全量 58 项通过，含 PostgreSQL 16 的 V6.1 → V7 升级及录音回归。隔离的 `linux/amd64` Compose 使用合成音频验证四种格式、禁用时学习仍可同步、伪 MIME 和超限拒绝、Range 播放以及双实例并发上传和删除。家庭 NAS、可信 HTTPS 与真机未验收。
 
 ## S21 每日备份
 

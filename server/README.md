@@ -17,7 +17,7 @@ S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/sy
 | ArtifactId | `guoyu-english-server` |
 | ORM | MyBatis-Plus 3.5.18。不引入 Spring Data JPA |
 | 数据库 | PostgreSQL 16+。集成测试镜像 `postgres:16` |
-| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V6_1__question_attempt_and_free_practice.sql` |
+| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V7__speech_record.sql` |
 
 ## 模块划分
 
@@ -38,7 +38,7 @@ com.guoyu.english
 ├── content       # 离线资源包 manifest 与版本
 ├── sync          # Push / Pull / 幂等 / 变更日志
 ├── media         # 媒体资源元数据
-├── speech        # 录音元数据（发音评分预留）
+├── speech        # 私有录音授权、文件传输与删除墓碑
 └── common        # 统一响应、异常、枚举、时间工具
 ```
 
@@ -70,6 +70,8 @@ com.guoyu.english
 | DELETE | `/api/v1/parent/devices/{deviceId}` | 家长会话撤销设备。重复调用仍然是已撤销。撤销后该设备令牌访问受保护接口返回 `DEVICE_REVOKED` |
 | GET | `/api/v1/parent/dashboard?childId=` | 家长会话。今日任务与完成状态、累计及今日确认星、S13 跟读跳过与补录明细、设备摘要（不含周月报与任何密钥） |
 | GET | `/api/v1/learning/calendar?childId=&month=YYYY-MM` | 绑定设备或同家庭家长会话。按儿童档案时区（默认 `Asia/Shanghai`）一次性返回整月 `daily_checkin` 完成日，无独立签到、连续徽章与时长统计 |
+| GET / PUT | `/api/v1/parent/children/{childId}/recording-settings` | 同家庭家长会话查询和修改儿童录音同步开关，默认关闭 |
+| PUT / GET / DELETE | `/api/v1/speech/records/{recordingId}` | 私有录音上传、Range 读取和删除。见 [API v1](../docs/api/api-v1.md#s20-私有录音) |
 
 示例：
 

@@ -186,7 +186,7 @@ public interface SyncMapper {
     long lastSeq(long child);
 
     @Select("""
-            SELECT json_build_object('seq',seq,'resource',resource,'operation','UPSERT','value',value)::text
+            SELECT json_build_object('seq',seq,'resource',resource,'operation',operation,'value',value)::text
             FROM sync_change_log WHERE child_id=#{child} AND seq>#{cursor} ORDER BY seq LIMIT #{limit}
             """)
     List<String> page(long child, long cursor, int limit);
