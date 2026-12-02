@@ -1,7 +1,8 @@
 import { devicePlatform, nativeServerOrigin } from "../api/device-learning";
+import { listInstalledContentPacks, MEDIA_URL_PREFIX, type InstalledContentPack } from "./content-pack-cache";
 
 export const MEDIA_CACHE_NAME = "guoyu-media-v1";
-export const MEDIA_URL_PREFIX = "/media/";
+export { MEDIA_URL_PREFIX };
 
 const sessionBlobUrls = new Map<string, string>();
 
@@ -28,7 +29,7 @@ export interface PrepareMediaResult {
 }
 
 /**
- * 预先把课程素材（SVG 图片与 MP3 音频）写入浏览器 Cache Storage，供断网离线学习使用。
+ * S10 演示入口使用的旧缓存，保留对已有离线素材的兼容。
  */
 export async function prepareMediaAssets(storageKeys: readonly string[]): Promise<PrepareMediaResult> {
   const cacheStorage = getCacheStorage();
@@ -70,51 +71,51 @@ export async function prepareMediaAssets(storageKeys: readonly string[]): Promis
   };
 }
 
-/**
- * 解析素材播放/展示地址：优先读取 Cache Storage，断网时无需访问服务器。
- */
-export async function resolveMediaUrl(storageKey: string): Promise<string> {
+async function objectUrl(cacheName: string, storageKey: string, response: Response): Promise<string> {
+  const key = cacheName + ":" + storageKey;
+  const existing = sessionBlobUrls.get(key);
+  if (existing) return existing;
+  const blob = await response.blob();
+  const resolved = sessionBlobUrls.get(key);
+  if (resolved) return resolved;
+  const created = URL.createObjectURL(blob);
+  sessionBlobUrls.set(key, created);
+  return created;
+}
+
+async function resolveFromCache(
+  storageKey: string, storage: CacheStorage | null, packs: readonly InstalledContentPack[],
+): Promise<string> {
   const url = buildMediaRequestUrl(storageKey);
-  const existingBlob = sessionBlobUrls.get(storageKey);
-  if (existingBlob) {
-    return existingBlob;
-  }
+  if (!storage || !canCreateObjectUrl()) return url;
 
-  const cacheStorage = getCacheStorage();
-  if (cacheStorage && canCreateObjectUrl()) {
-    try {
-      const cache = await cacheStorage.open(MEDIA_CACHE_NAME);
-      let matched = await cache.match(url);
-      if (!matched && typeof fetch === "function") {
-        try {
-          const fetched = await fetch(url);
-          if (fetched.ok) {
-            await cache.put(url, fetched.clone());
-            matched = fetched;
-          }
-        } catch {
-          // 离线且尚未缓存时交由页面按回退地址处理。
-        }
-      }
-      if (matched) {
-        const blob = await matched.blob();
-        const objectUrl = URL.createObjectURL(blob);
-        sessionBlobUrls.set(storageKey, objectUrl);
-        return objectUrl;
-      }
-    } catch {
-      // Cache Storage 不可用时退回相对地址。
+  try {
+    for (const pack of packs) {
+      if (!pack.manifest.assets.some((asset) => asset.path === storageKey)) continue;
+      const response = await storage.match(url, { cacheName: pack.cacheName });
+      if (response) return await objectUrl(pack.cacheName, storageKey, response);
     }
+    const legacy = await storage.match(url, { cacheName: MEDIA_CACHE_NAME });
+    if (legacy) return await objectUrl(MEDIA_CACHE_NAME, storageKey, legacy);
+  } catch {
+    // 缓存不可用时，媒体组件仍可使用在线地址。
   }
-
   return url;
+}
+
+export async function resolveMediaUrl(storageKey: string): Promise<string> {
+  const storage = getCacheStorage();
+  const packs = storage ? await listInstalledContentPacks(storage).catch(() => []) : [];
+  return resolveFromCache(storageKey, storage, packs);
 }
 
 export async function preloadResolvedMediaUrls(
   storageKeys: readonly string[],
 ): Promise<Readonly<Record<string, string>>> {
+  const storage = getCacheStorage();
+  const packs = storage ? await listInstalledContentPacks(storage).catch(() => []) : [];
   const entries = await Promise.all(
-    storageKeys.map(async (key) => [key, await resolveMediaUrl(key)] as const),
+    storageKeys.map(async (key) => [key, await resolveFromCache(key, storage, packs)] as const),
   );
   return Object.fromEntries(entries);
 }

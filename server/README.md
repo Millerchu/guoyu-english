@@ -17,7 +17,7 @@ S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/sy
 | ArtifactId | `guoyu-english-server` |
 | ORM | MyBatis-Plus 3.5.18。不引入 Spring Data JPA |
 | 数据库 | PostgreSQL 16+。集成测试镜像 `postgres:16` |
-| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V5_1__freeze_assignment_windows.sql` |
+| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V6__content_pack.sql` |
 
 ## 模块划分
 
@@ -57,6 +57,8 @@ com.guoyu.english
 | GET | `/api/v1/system/health` | 无需令牌。`data` 只有 `status` 与 `version`。不返回口令、地址、令牌或 `MEDIA_ROOT` |
 | GET | `/api/v1/home/today?childId=` | 有效设备令牌且绑定该儿童。按上海学习日领取当天动物课任务，首次领取或发行窗口用尽时补齐七天 |
 | GET | `/api/v1/learning/assignments?childId=&from=&days=` | 有效设备令牌且绑定该儿童。领取今日起最多七天内的冻结任务，默认取七天 |
+| GET | `/api/v1/content/packs?childId=&cursor=` | 有效设备令牌且绑定该儿童。列出资源包与适用课程版本 |
+| GET | `/api/v1/content/packs/{packId}/manifest?version=` | 有效设备令牌。返回指定版本的冻结清单 |
 | GET | `/api/v1/lessons/{lessonId}?version=` | 已发布课程。`animals-001` 的 `version=1` 返回主题、五个词、五个句子和听、说、认、读四步。未知课或未知版本为 400 `INVALID_ARGUMENT`。本接口仍不校验设备令牌 |
 | POST | `/api/v1/parent/bootstrap` | 正文是引导码和新 PIN，请求头带 `Idempotency-Key`。成功后创建唯一家庭并返回 15 分钟 `parentToken` |
 | POST | `/api/v1/parent/children` | 家长会话。昵称、`ageBand`（`AGE_5` / `AGE_6` / `AGE_7`）、每日分钟数、IANA 时区。建档同事务发行七天任务，相同幂等键和载荷返回原儿童 |
@@ -113,7 +115,7 @@ S13 的 `STEP_SKIPPED` 计入跟读句子进度，跳过原因随 `daily_speak_s
 
 同一儿童同一学习日只有一条 `daily_assignment`。首次领取写入快照，随后读取原行。
 `snapshotHash` 是数据库中 JSONB 转为文本后以 UTF-8 计算的 SHA-256，客户端可用它识别快照版本。
-主干按 V4 同步账本、V5 今日任务的顺序执行 Flyway 迁移。
+Flyway 按版本执行同步账本、任务发行和资源包发布迁移。V6 从动物课已有媒体元数据冻结版本 1 的清单，使用现有同源媒体目录供端侧下载。
 
 下面其余路径仍是目标目录，还没有控制器。
 
@@ -137,8 +139,6 @@ S13 的 `STEP_SKIPPED` 计入跟读句子进度，跳过原因随 `daily_speak_s
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/devices/pair` | 已实现。配对码换设备令牌，不接受 PIN |
-| GET | `/content/packs` | 可用资源包与版本 |
-| GET | `/content/packs/{id}/manifest` | 文件列表 + sha256 + size |
 | POST | `/sync/push` | 批量上报，逐条 `eventId` 幂等 |
 | GET | `/sync/pull?childId=&streamEpoch=&cursor=&limit=` | 指定绑定儿童的增量变更和 `nextCursor` |
 | GET | `/sync/status` | 当前设备所属家庭的 `streamEpoch` |
