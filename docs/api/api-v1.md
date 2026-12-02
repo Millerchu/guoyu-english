@@ -1,6 +1,6 @@
 # 果语 API v1
 
-前缀为 `/api/v1`。请求和响应使用 UTF-8 JSON。响应包含 `requestId`、`code`、`message`、`data` 和 UTC ISO-8601 `serverTime`。设备和家长会话都通过 `Authorization: Bearer <token>` 传递，接口按各自要求校验令牌。
+前缀为 `/api/v1`。JSON 响应使用 UTF-8，包含 `requestId`、`code`、`message`、`data` 和 UTC ISO-8601 `serverTime`。设备和家长会话都通过 `Authorization: Bearer <token>` 传递，接口按各自要求校验令牌。录音另外使用 multipart 上传、二进制读取和空响应删除。
 
 ## 配对与任务
 
@@ -58,7 +58,7 @@
 
 每条 ACK 返回 `eventId` 和 `status`。状态为 `ACCEPTED` 或 `DUPLICATE` 时，返回 `streamEpoch`、字符串 `commitCursor` 和 `grantOutcomes`。状态为 `REJECTED` 时，返回 `code`，客户端保留被拒记录及其原因。相同事件 ID 携带不同载荷时以 `EVENT_ID_REUSED` 拒绝。事件、奖励和变更日志按单条事务提交，一个批次可以部分成功。每日贴纸 `CHECKIN_STICKER` 按当日 `daily_assignment.required_step_ids` 全部完成后触发（旧三步任务仍按三步完成，新五步任务需五步全部完成）。
 
-Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`。客户端按代次和儿童持久化变更与游标，两者在同一端侧事务提交。
+Pull 条目包含递增 `seq`、`resource`、`operation`（`UPSERT` 或 `DELETE`）和 `value`。客户端按代次和儿童持久化变更与游标，两者在同一端侧事务提交。
 
 | `resource` | `value` 与用途 |
 | --- | --- |
@@ -68,6 +68,7 @@ Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`�
 | `daily_speak_skip:{childId}:{learningDay}:{sentenceId}` | `eventId`、`learningDay`、`targetId`、`reason`，回显跳过的句子。同一句存在 `SPEAK_STAR` 时回显已跟读 |
 | `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
 | `free_practice:{eventId}` | `context: "FREE"`、`lessonId`、`occurredAt`，记录已完成的自由复习 |
+| `speech_record:{recordingId}` | 仅含 `recordingId`。`UPSERT` 表示已发布私有录音，`DELETE` 表示该 ID 已永久删除 |
 
 ### S18 认一认作答
 
@@ -88,6 +89,22 @@ Pull 条目包含递增 `seq`、`resource`、`operation: "UPSERT"` 和 `value`�
 ### S19 自由复习
 
 `PRACTICE_FINISHED` 使用 `stepId=step-game`、`targetId=animals-001`、`context=FREE`。适用设备身份校验、时间窗口和逐条幂等规则。成功和重复 ACK 的 `grantOutcomes` 为空。复习写入独立 Pull 变更，星星、课程步骤和 `daily_checkin` 保持原值。复习可在没有当天任务时完成。
+
+## S20 私有录音
+
+| 方法与路径 | 权限及输入 | 成功响应 |
+| --- | --- | --- |
+| GET `/parent/children/{childId}/recording-settings` | 同家庭家长会话 | 200，`data.recordingSyncEnabled`，默认 `false` |
+| PUT `/parent/children/{childId}/recording-settings` | 同家庭家长会话，正文 `{"recordingSyncEnabled": true}` 或 `{"recordingSyncEnabled": false}` | 200，返回更新后的设置 |
+| PUT `/speech/records/{recordingId}` | 绑定儿童的设备令牌，须已开启同步。multipart 字段 `childId`、UUID `sourceEventId`、`durationMs`、小写十六进制 `sha256`、`file` | 201 新建，200 同 ID 同儿童同哈希重试，`data.recordingId` |
+| GET `/speech/records/{recordingId}?childId=` | 绑定儿童的设备令牌或同家庭家长会话 | 200 音频或 206 Range，`Cache-Control: no-store` |
+| DELETE `/speech/records/{recordingId}?childId=` | 同家庭家长会话 | 204。未知 ID 也在指定儿童作用域建立墓碑，重复删除仍为 204 |
+
+每次新录制使用新的 UUID。允许录音文件先于学习事件抵达。录音单文件最多 5 MiB、30 秒，multipart 请求上限 6 MiB。服务端验证 SHA-256、容器、音轨及实际时长，支持 `audio/mp4`（AAC）、`audio/aac`、`audio/webm`（Opus）和 `audio/ogg`（Opus）。上传、关闭和删除与学习进度、打卡、奖励独立。关闭后拒绝新上传，已存文件仍可鉴权读取或由家长删除。服务端每日上海时间 03:00 清理满 30 天的录音。
+
+同步关闭或身份未授权对应儿童返回 403 `FORBIDDEN`，无效或撤销的设备令牌返回 401 `DEVICE_REVOKED`。同 ID 内容冲突返回 409 `EVENT_CONFLICT`。哈希或参数错误返回 400 `INVALID_ARGUMENT`，尺寸或时长超限返回 413 `RECORDING_TOO_LARGE`，不支持或伪装的容器或音轨返回 415 `UNSUPPORTED_MEDIA_TYPE`。无记录或文件缺失返回 404 `RECORDING_MISSING`。已写入墓碑的 ID 在原授权范围内读取或上传时始终返回 410 `RECORDING_DELETED`。客户端收到 410 后终止该 ID 的上传。
+
+删除先持久化独立控制卷的墓碑，再更新数据库和 Pull，最后清理录音文件。数据库投影或文件清理发生故障时由后台补齐，已持久化的墓碑继续阻止播放和上传。S20 提供服务端接口，现有 H5 和 Android 学习页面仍沿用设备本地回放。
 
 ## 家长今日概览与最小学习日历
 

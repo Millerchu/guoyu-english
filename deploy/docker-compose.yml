@@ -55,6 +55,8 @@ services:
       DB_USER: ${DB_USER:?set DB_USER}
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       MEDIA_ROOT: /data/media
+      RECORDING_ROOT: /data/recordings
+      RECOVERY_CONTROL_ROOT: /data/recovery-control
       GUOYU_BOOTSTRAP_CODE: ${GUOYU_BOOTSTRAP_CODE:-}
       SPRING_FLYWAY_CONNECT_RETRIES: "12"
       SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL: 5s
@@ -62,6 +64,8 @@ services:
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0 -Dfile.encoding=UTF-8"
     volumes:
       - ${MEDIA_HOST_DIR:?set MEDIA_HOST_DIR}:/data/media:ro
+      - guoyu-recordings:/data/recordings
+      - guoyu-recovery-control:/data/recovery-control
     depends_on:
       db:
         condition: service_healthy
@@ -104,3 +108,5 @@ networks:
 
 volumes:
   guoyu-postgres-data:
+  guoyu-recordings:
+  guoyu-recovery-control:

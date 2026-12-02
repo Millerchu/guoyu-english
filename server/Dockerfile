@@ -13,11 +13,12 @@ RUN mvn -B -DskipTests package
 
 FROM eclipse-temurin:17.0.20.1_1-jre-alpine
 
-RUN apk add --no-cache curl \
+RUN apk add --no-cache curl ffmpeg \
     && addgroup -S -g 10001 guoyu \
     && adduser -S -D -H -u 10001 -G guoyu guoyu \
-    && mkdir -p /app \
-    && chown guoyu:guoyu /app
+    && mkdir -p /app /data/recordings /data/recovery-control \
+    && chown guoyu:guoyu /app /data/recordings /data/recovery-control \
+    && chmod 700 /data/recordings /data/recovery-control
 
 WORKDIR /app
 COPY --from=build /src/target/guoyu-english-server-0.0.1-SNAPSHOT.jar /app/app.jar
