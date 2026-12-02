@@ -134,7 +134,7 @@ docker compose stop
 
 ## 升级时注意
 
-换镜像前先使用 [S21 备份脚本](../deploy/backup/README.md) 备份数据库、媒体和已授权私有录音，并保留独立删除控制副本。Flyway 只向前，换回旧镜像无法撤销已经执行的迁移。恢复未验证，由 S22 演练。
+换镜像前先使用 [S21 备份脚本](../deploy/backup/README.md) 备份数据库、媒体和已授权私有录音，并保留独立删除控制副本。Flyway 只向前，换回旧镜像无法撤销已经执行的迁移。S22 的[恢复演练及部署步骤](../deploy/backup/README.md#s22-恢复到独立项目)适用于独立 Compose 项目。
 
 ## 验证记录
 

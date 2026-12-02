@@ -22,6 +22,7 @@ import com.guoyu.english.common.api.ApiCode;
 import com.guoyu.english.common.api.ApiException;
 import com.guoyu.english.common.persistence.Timestamps;
 import com.guoyu.english.common.web.RequestIds;
+import com.guoyu.english.recovery.RecoveryControl;
 
 /**
  * 家长查看和撤销设备。重复撤销保持已撤销，并让该设备上的家长会话失效。
@@ -38,16 +39,18 @@ public class DeviceAdministrationService {
     private final ParentSessionMapper parentSessionMapper;
 
     private final TimeSource timeSource;
+    private final RecoveryControl recovery;
 
     public DeviceAdministrationService(
             ClientDeviceMapper clientDeviceMapper,
             DeviceChildBindingMapper deviceChildBindingMapper,
             ParentSessionMapper parentSessionMapper,
-            TimeSource timeSource) {
+            TimeSource timeSource, RecoveryControl recovery) {
         this.clientDeviceMapper = clientDeviceMapper;
         this.deviceChildBindingMapper = deviceChildBindingMapper;
         this.parentSessionMapper = parentSessionMapper;
         this.timeSource = timeSource;
+        this.recovery = recovery;
     }
 
     @Transactional(readOnly = true)
@@ -67,6 +70,7 @@ public class DeviceAdministrationService {
         }
         if (!row.isRevoked()) {
             Instant now = timeSource.now();
+            recovery.recordRevocation(deviceId);
             clientDeviceMapper.markRevoked(deviceId, Timestamps.offset(now));
             parentSessionMapper.revokeByDevice(deviceId, Timestamps.offset(now));
             log.info("设备已撤销, requestId={}, familyId={}, deviceId={}",

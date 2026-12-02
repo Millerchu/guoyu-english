@@ -16,6 +16,9 @@ public interface SyncMapper {
     @Select("SELECT stream_epoch::text FROM family_account WHERE id=#{familyId}")
     String epoch(long familyId);
 
+    @Select("SELECT auth_generation FROM family_account WHERE id=#{familyId}")
+    int authGeneration(long familyId);
+
     // 同一家庭先锁后分配日志序号，避免较小序号比已拉取的大序号更晚提交。
     @Select("SELECT stream_epoch::text FROM family_account WHERE id=#{familyId} FOR UPDATE")
     String lockStream(long familyId);
@@ -30,6 +33,18 @@ public interface SyncMapper {
 
     @Update("UPDATE learning_event SET commit_cursor=#{cursor} WHERE event_id=#{id}")
     void settle(UUID id, long cursor);
+
+    @Update("""
+            UPDATE learning_event SET accepted_epoch = CAST(#{epoch} AS uuid), accepted_at = #{time}
+            WHERE event_id = #{id}
+            """)
+    void stampReceipt(UUID id, String epoch, OffsetDateTime time);
+
+    @Select("SELECT accepted_at FROM learning_event WHERE event_id=#{id}")
+    OffsetDateTime acceptedAt(UUID id);
+
+    @Select("SELECT accepted_epoch::text FROM learning_event WHERE event_id=#{id}")
+    String acceptedEpoch(UUID id);
 
     @Select("SELECT commit_cursor FROM learning_event WHERE event_id=#{id}")
     long settledCursor(UUID id);
@@ -48,7 +63,7 @@ public interface SyncMapper {
                     String step, String target, String hash);
 
     @Update("UPDATE learning_event SET context='FREE' WHERE event_id=#{id}")
-    void markFreePractice(UUID id);
+    void markFreeContext(UUID id);
 
     @Select("""
             SELECT CAST(snapshot_json AS text) FROM daily_assignment

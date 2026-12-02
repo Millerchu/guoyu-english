@@ -32,4 +32,31 @@ python3 deploy/backup/backup.py \
 
 独立控制目录中的 `.deleted` 文件按 UUID 追加。同名标记内容有冲突时，保留已有副本并报告失败。用 NAS 的文件复制功能另行保护当前 `/data/recovery-control`，以覆盖两次日备份之间的新删除。未来恢复旧备份必须保留并应用最新控制材料，备份中的历史墓碑目录用于该时点的核对。已删除录音的字节可能留在更早的备份中，直至备份到期。
 
-S21 验证备份生成和归档可读。实际恢复、新同步代次和凭证轮换由 S22 验证。家庭 NAS 尚未验收。
+S21 的演练涵盖备份生成和归档读取。
+
+## S22 恢复到独立项目
+
+备份运行时将接收凭据密钥、设备撤销标记及凭证代次同步到 `--control-dir`。这些材料和录音删除墓碑需要另外保护。备份清单可含控制密钥的 SHA-256 指纹，密钥本身只存于服务端控制卷和独立副本。另行复制最新控制卷，保留两次日备份之间的新撤销和新录音删除标记。受信控制材料缺失时保持维护状态。
+
+恢复命令只接受新 Compose 项目。准备与源项目不同的容器名、卷名和端口，媒体指向仓库外的空目录，应用容器处于 `created` 状态，PostgreSQL 应用库为空。将源应用与其他写入器保持在维护状态，演练可以使用专门的测试源项目。恢复过程失败时保持目标服务停止，在新的空目标上重新执行。
+
+```bash
+docker compose -f /path/to/recovery-compose.yml up -d --wait db
+docker compose -f /path/to/recovery-compose.yml create server
+python3 deploy/backup/restore.py --compose-file /path/to/recovery-compose.yml restore \
+  --backup /path/to/private-backups/guoyu-YYYYMMDDTHHMMSSZ-xxxxxxxx \
+  --control-dir /path/to/private-control-copy
+docker compose -f /path/to/recovery-compose.yml up -d --wait
+```
+
+脚本逐个校验备份文件，恢复 PostgreSQL 和媒体，合并最新录音删除标记并排除被删录音。缺失的录音标为 `MISSING`。随后轮换 `streamEpoch` 和 `authGeneration`、失效旧设备令牌和家长会话、消耗旧配对码，并为每个儿童写入新代次的奖励汇总。新代次客户端从游标 `0` 重建权威数据。使用目标项目对外提供服务前，核对最新撤销和删除标记、媒体及健康状态。
+
+从应用主机的本地交互终端生成十分钟一次性恢复码。应用必须已启动并完成迁移。该命令也用于服务正常时所有管理凭证遗失的情况。
+
+```bash
+python3 deploy/backup/restore.py --compose-file /path/to/recovery-compose.yml issue-code
+```
+
+在设备配对页选择「使用本地恢复码」，设置新 PIN，选择儿童档案并重新配对原设备。重绑后进入家长中心，通过新 PIN 验证并按儿童确认补回本机记录。重放受原设备、绑定、逐项批准、事件年龄及已保留版本约束。设备使用过显式撤销的 ID 时，该 ID 的旧记录保留在本机。早于 S22 的 ACK 没有接收凭据，恢复库缺少对应冻结任务的判题事件可能需要人工核对。接收凭据不能恢复录音文件、已经丢失的端侧记录或备份中不存在的儿童档案。
+
+默认保留策略和数据恢复时点见上文。使用测试项目验证后仍需在家庭 NAS 验收实际卷权限、定期备份、删录音和重新配对流程。

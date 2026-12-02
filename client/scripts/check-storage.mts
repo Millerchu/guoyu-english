@@ -361,6 +361,36 @@ for (const kind of ["indexeddb", "sqlite", "android"] as const) {
       });
     });
 
+    test("绘本事实跨重启持久化，恢复时隔离旧事件和已读进度", async () => {
+      await withKind(kind, async (session) => {
+        const eventId = fixtureId(54);
+        const read = {
+          ...actionContext, eventId, eventType: "BOOK_PAGE_READ", stepId: "step-book", context: "FREE", targetId: "line-06",
+          bookRead: {
+            bookId: "little-cat-finds-home", bookVersion: 1, pageId: "page-06", itemId: "line-06", playbackId: eventId,
+            playbackResult: "ended", startedAt: "2026-10-31T01:59:52.000Z", sessionId: fixtureId(55),
+          },
+        } as const;
+        await session.repository.saveLearningAction(read);
+        await session.reopen();
+        const [pending] = await session.repository.listOutbox(10);
+        assert.deepEqual(toPushEvent(pending), read);
+        const scope = [read.childId, "epoch-a", read.bookRead.bookId, 1] as const;
+        assert.deepEqual((await session.repository.readBookProgress(...scope)).items, ["line-06"]);
+        assert.equal((await session.repository.readBookProgress(...scope)).completed, false);
+        await session.repository.holdBeforeRecovery();
+        await session.reopen();
+        assert.deepEqual(await session.repository.listOutbox(10), []);
+        assert.deepEqual((await session.repository.readBookProgress(...scope)).items, []);
+        const [candidate] = await session.repository.listReplayEntries([read.childId], "epoch-b");
+        assert.deepEqual(candidate.event, pending);
+        await session.repository.resolveReplay(eventId, "epoch-b", "test-receipt");
+        assert.deepEqual(await session.repository.listReplayEntries([read.childId], "epoch-b"), []);
+        assert.deepEqual((await session.repository.readBookProgress(read.childId, "epoch-b", scope[2], 1)).items,
+          ["line-06"]);
+      });
+    });
+
     test("跳过录音的进度和原因随 outbox 一起写入，确认后仍可补录", async () => {
       await withKind(kind, async (session) => {
         const skip = {

@@ -120,7 +120,7 @@ class LessonQueryTest {
             assertThat(count(statement, "SELECT count(*) FROM lesson_sentence")).isEqualTo(5);
             assertThat(count(statement, "SELECT count(*) FROM lesson_question")).isEqualTo(5);
             assertThat(count(statement, "SELECT count(*) FROM lesson_option")).isEqualTo(5);
-            assertThat(count(statement, "SELECT count(*) FROM media_asset")).isEqualTo(15);
+            assertThat(count(statement, "SELECT count(*) FROM media_asset WHERE storage_key NOT LIKE 'book/%'")).isEqualTo(15);
             try (ResultSet options = statement.executeQuery(
                     "SELECT question_id, count(*) AS option_count "
                             + "FROM lesson_question_option GROUP BY question_id ORDER BY question_id")) {

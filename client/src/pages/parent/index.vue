@@ -147,6 +147,16 @@
         </view>
       </view>
 
+      <view v-if="recoverable.length" class="parent-card" data-testid="parent-recovery">
+        <text class="parent-section-title">补回备份后的学习记录</text>
+        <text class="parent-sub">{{ activeChild?.nickname }}在本机有 {{ recoverable.length }} 条记录可申请补回。</text>
+        <text class="parent-sub">系统会逐条校验，已在服务端的记录只算一次。</text>
+        <PrimaryCandyButton label="检查并补回" variant="soft" :loading="restoring"
+          :disabled="connection.syncing" @click="confirmReplay" />
+        <text v-if="replayMessage" class="parent-sub" role="status">{{ replayMessage }}</text>
+      </view>
+      <text v-else-if="replayMessage" class="parent-sub" role="status">{{ replayMessage }}</text>
+
       <!-- S13 跟读跳过录音汇总 -->
       <view v-if="activeChild" class="parent-card" data-testid="parent-speak-skips">
         <text class="parent-section-title">今日跟读录音跳过情况</text>
@@ -205,11 +215,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import { isClientOffline, isValidParentPin } from "../../api/parent";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import { ANIMALS_LESSON_V1, STEP_TITLES } from "../../learning/animals-lesson";
+import { replayApprovedEntries, recoveryTransport } from "../../api/recovery";
+import { learningRepository } from "../../repositories/platform";
+import type { ReplayEntry } from "../../repositories/types";
+import { pullScope } from "../../repositories/task-activity";
+import { createSyncRunner } from "../../sync/sync-runner";
 import { readDeviceSession } from "../../learning/device-session";
 import { useConnectionStore } from "../../stores/connection";
 import { useParentStore } from "../../stores/parent";
@@ -227,6 +242,61 @@ const activeChild = computed(() => {
   if (!list.length) return null;
   return list.find((item) => item.childId === parentStore.selectedChildId) ?? list[0];
 });
+const recoverable = ref<readonly ReplayEntry[]>([]);
+const restoring = ref(false);
+const replayMessage = ref("");
+
+async function refreshReplayCandidates(): Promise<void> {
+  const { streamEpoch, binding } = readDeviceSession();
+  const child = activeChild.value?.childId;
+  recoverable.value = [];
+  if (!parentStore.authenticated || !streamEpoch || !child || !binding?.childIds.includes(child)) return;
+  try {
+    const entries = await learningRepository.listReplayEntries([child], streamEpoch);
+    if (activeChild.value?.childId === child && parentStore.authenticated) recoverable.value = entries;
+  } catch {
+    replayMessage.value = "暂时无法读取本机恢复记录";
+  }
+}
+
+watch(() => [parentStore.authenticated, activeChild.value?.childId, connection.syncing],
+  () => { if (!connection.syncing) void refreshReplayCandidates(); });
+
+function confirmReplay(): void {
+  if (restoring.value || !recoverable.value.length) return;
+  uni.showModal({
+    title: "补回旧学习记录",
+    content: `将校验并补回当前儿童在本机保存的 ${recoverable.value.length} 条记录，原有奖励只记一次。`,
+    confirmText: "确认补回",
+    success: ({ confirm }) => { if (confirm) void replay(); },
+  });
+}
+
+async function replay(): Promise<void> {
+  const { streamEpoch, binding } = readDeviceSession();
+  const parent = parentStore.session;
+  const child = activeChild.value?.childId;
+  const entries = recoverable.value;
+  if (restoring.value || !parent || !streamEpoch || !binding || !child || !entries.length
+      || !entries.every((entry) => entry.event.childId === child)) return;
+  restoring.value = true;
+  replayMessage.value = "";
+  try {
+    const accepted = await replayApprovedEntries(parent.parentToken, binding.deviceToken, streamEpoch, entries);
+    const cursor = await learningRepository.readPullCursor(pullScope(streamEpoch, child));
+    const runner = createSyncRunner(learningRepository, recoveryTransport(binding.deviceToken));
+    await runner.pull({ childId: String(child), streamEpoch, cursor, limit: 100 });
+    for (const row of accepted) await learningRepository.resolveReplay(row.eventId, streamEpoch, row.receipt);
+    replayMessage.value = `已核对 ${accepted.length} 条，${entries.length - accepted.length} 条仍保留在本机。`;
+    await parentStore.refreshDashboard(child);
+    await refreshReplayCandidates();
+  } catch {
+    replayMessage.value = "补回尚未完成，记录已保留，可稍后重试";
+  } finally {
+    restoring.value = false;
+  }
+}
+
 const canSubmitPin = computed(() => (
   devicePaired.value && !offlineNow.value && isValidParentPin(pinInput.value.trim()) && !parentStore.unlocking
 ));

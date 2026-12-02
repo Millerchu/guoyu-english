@@ -20,6 +20,7 @@ function encodeEvent(event: SyncPushEvent): SyncPushEvent {
     ...(event.context !== undefined ? { context: event.context } : {}),
     ...(event.reason !== undefined ? { reason: event.reason } : {}),
     ...(event.payload ? { payload: event.payload } : {}),
+    ...(event.bookRead ? { bookRead: event.bookRead } : {}),
   };
   return encoded;
 }

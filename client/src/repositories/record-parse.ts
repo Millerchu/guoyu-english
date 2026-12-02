@@ -11,7 +11,7 @@ import type {
   PullChangeRecord,
   PullCursorRecord,
 } from "./local-database";
-import type { LearningContext, LearningEventType, LearningStepId, MicrophoneSkipReason, OutboxAckResult, QuestionAnswerPayload, QuestionSelection } from "./types";
+import type { BookRead, EventStepId, LearningContext, LearningEventType, LearningStepId, MicrophoneSkipReason, OutboxAckResult, QuestionAnswerPayload, QuestionSelection } from "./types";
 
 const STEP_IDS: readonly LearningStepId[] = [
   "step-listen",
@@ -21,7 +21,7 @@ const STEP_IDS: readonly LearningStepId[] = [
   "step-game",
 ];
 
-const EVENT_TYPES: readonly LearningEventType[] = ["STEP_FINISHED", "STEP_SKIPPED", "GAME_FINISHED", "QUESTION_ANSWERED", "PRACTICE_FINISHED"];
+const EVENT_TYPES: readonly LearningEventType[] = ["STEP_FINISHED", "STEP_SKIPPED", "GAME_FINISHED", "QUESTION_ANSWERED", "PRACTICE_FINISHED", "BOOK_PAGE_READ"];
 
 const STAR_RULES: readonly EstimatedStarRule[] = [
   "SPEAK_STAR",
@@ -31,7 +31,7 @@ const STAR_RULES: readonly EstimatedStarRule[] = [
 
 const ACK_RESULTS: readonly OutboxAckResult[] = ["ACCEPTED", "DUPLICATE", "REJECTED"];
 
-const OUTBOX_STATUSES: readonly OutboxRecord["status"][] = ["PENDING", ...ACK_RESULTS];
+const OUTBOX_STATUSES: readonly OutboxRecord["status"][] = ["PENDING", "HELD", ...ACK_RESULTS];
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -145,6 +145,31 @@ function readAnswer(source: Record<string, unknown>, store: string): QuestionAns
   }
 }
 
+export function readBookRead(source: Record<string, unknown>, store: string): BookRead | undefined {
+  if (source.eventType !== "BOOK_PAGE_READ") {
+    if (source.bookRead == null) return undefined;
+    throw new StorageCorruptError(store);
+  }
+  const item = readRecord(source.bookRead, store);
+  const bookId = readToken(item, "bookId", store, 64);
+  const bookVersion = readPositiveInt(item, "bookVersion", store);
+  const pageId = readToken(item, "pageId", store, 64);
+  const itemId = readToken(item, "itemId", store, 64);
+  const playbackId = readToken(item, "playbackId", store, 36);
+  const sessionId = readToken(item, "sessionId", store, 36);
+  const startedAt = readUtcTime(item, "startedAt", store);
+  const readingCycleId = item.readingCycleId == null ? undefined : readToken(item, "readingCycleId", store, 36);
+  if (source.stepId !== "step-book" || source.context !== "FREE" || source.targetId !== itemId
+      || source.eventId !== playbackId || item.playbackResult !== "ended" || !UUID_PATTERN.test(playbackId)
+      || !UUID_PATTERN.test(sessionId) || (readingCycleId !== undefined && !UUID_PATTERN.test(readingCycleId))
+      || ![bookId, pageId, itemId].every((id) => /^[a-z0-9-]+$/.test(id))
+      || typeof source.occurredAt !== "string" || !(Date.parse(startedAt) < Date.parse(source.occurredAt))) {
+    throw new StorageCorruptError(store);
+  }
+  return { bookId, bookVersion, pageId, itemId, playbackId, playbackResult: "ended",
+    startedAt, sessionId, ...(readingCycleId ? { readingCycleId } : {}) };
+}
+
 function readSkipReason(source: Record<string, unknown>, store: string): MicrophoneSkipReason | undefined {
   if (source.eventType === "STEP_SKIPPED") {
     if (source.stepId === "step-speak" && typeof source.targetId === "string" && isMicrophoneSkipReason(source.reason)) {
@@ -193,6 +218,10 @@ function readNullableToken(
     throw new StorageCorruptError(store);
   }
   return value;
+}
+
+function readEventStepId(source: Record<string, unknown>, store: string): EventStepId {
+  return source.stepId === "step-book" ? "step-book" : readStepId(source, store);
 }
 
 function readStepId(source: Record<string, unknown>, store: string): LearningStepId {
@@ -277,14 +306,16 @@ export function parseOutboxRecord(value: unknown): OutboxRecord {
   const context = readOptionalContext(source, "outbox");
   const reason = readSkipReason(source, "outbox");
   const payload = readAnswer(source, "outbox");
+  const bookRead = readBookRead(source, "outbox");
   return {
     ...actionContext(source, "outbox"),
     ...(context ? { context } : {}),
     ...(reason ? { reason } : {}),
     ...(payload ? { payload } : {}),
+    ...(bookRead ? { bookRead } : {}),
     eventId: readToken(source, "eventId", "outbox", 80),
     seq: readPositiveInt(source, "seq", "outbox"),
-    stepId: readStepId(source, "outbox"),
+    stepId: readEventStepId(source, "outbox"),
     targetId: readNullableToken(source, "targetId", "outbox", 80),
     eventType: source.eventType,
     status,
@@ -381,15 +412,17 @@ export function parseAckJournalRecord(value: unknown): AckJournalRecord {
   const context = readOptionalContext(source, "ackJournal");
   const reason = readSkipReason(source, "ackJournal");
   const payload = readAnswer(source, "ackJournal");
+  const bookRead = readBookRead(source, "ackJournal");
   return {
     ...actionContext(source, "ackJournal"),
     ...(context ? { context } : {}),
     ...(reason ? { reason } : {}),
     ...(payload ? { payload } : {}),
+    ...(bookRead ? { bookRead } : {}),
     settlementJson: typeof source.settlementJson === "string" ? source.settlementJson : undefined,
     eventId: readToken(source, "eventId", "ackJournal", 80),
     result,
-    stepId: readStepId(source, "ackJournal"),
+    stepId: readEventStepId(source, "ackJournal"),
     targetId: readNullableToken(source, "targetId", "ackJournal", 80),
     eventType: source.eventType,
     createdAt: readUtcTime(source, "createdAt", "ackJournal"),

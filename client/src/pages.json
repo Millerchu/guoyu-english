@@ -13,6 +13,10 @@
 			}
 		},
 		{
+			"path": "pages/device/recovery",
+			"style": { "navigationBarTitleText": "恢复家长权限" }
+		},
+		{
 			"path": "pages/learn/listen",
 			"style": {
 				"navigationBarTitleText": "听一听"
@@ -47,6 +51,10 @@
 			"style": {
 				"navigationBarTitleText": "完成今日学习"
 			}
+		},
+		{
+			"path": "pages/book/index",
+			"style": { "navigationBarTitleText": "点读绘本" }
 		},
 		{
 			"path": "pages/calendar/index",

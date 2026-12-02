@@ -10,8 +10,27 @@ export type LearningStepId =
   | "step-read"
   | "step-game";
 
+export type EventStepId = LearningStepId | "step-book";
+
 export type LearningEventType =
-  "STEP_FINISHED" | "STEP_SKIPPED" | "GAME_FINISHED" | "QUESTION_ANSWERED" | "PRACTICE_FINISHED";
+  "STEP_FINISHED" | "STEP_SKIPPED" | "GAME_FINISHED" | "QUESTION_ANSWERED" | "PRACTICE_FINISHED" | "BOOK_PAGE_READ";
+
+export interface BookRead {
+  readonly bookId: string;
+  readonly bookVersion: number;
+  readonly pageId: string;
+  readonly itemId: string;
+  readonly playbackId: string;
+  readonly playbackResult: "ended";
+  readonly startedAt: string;
+  readonly sessionId: string;
+  readonly readingCycleId?: string;
+}
+
+export interface ReplayEntry {
+  readonly event: OutboxEntry;
+  readonly receipt?: string;
+}
 
 export type LearningContext = "COURSE" | "FREE";
 
@@ -39,14 +58,16 @@ export interface LearningAction {
   readonly occurredAt: string;
   readonly eventId: string;
   readonly eventType?: LearningEventType;
-  readonly stepId: LearningStepId;
+  readonly stepId: EventStepId;
   readonly targetId?: string;
   readonly context?: LearningContext;
   readonly reason?: MicrophoneSkipReason;
+  readonly bookRead?: BookRead;
   readonly selection?: QuestionSelection & { readonly correct: boolean };
 }
 
 export interface EventSettlement {
+  readonly receipt?: string;
   readonly streamEpoch: string;
   readonly commitCursor: string;
   readonly grantOutcomes: readonly { readonly grantKey: string; readonly status: "CONFIRMED"; readonly delta: number }[];
@@ -63,10 +84,11 @@ export interface OutboxEntry {
   readonly occurredAt: string;
   readonly eventId: string;
   readonly eventType: LearningEventType;
-  readonly stepId: LearningStepId;
+  readonly stepId: EventStepId;
   readonly targetId?: string;
   readonly context?: LearningContext;
   readonly reason?: MicrophoneSkipReason;
+  readonly bookRead?: BookRead;
   readonly payload?: QuestionAnswerPayload;
 }
 
@@ -109,6 +131,11 @@ export interface TaskActivity {
 }
 
 export interface ConnectedLearningRepository extends LearningRepository {
+  holdBeforeRecovery(): Promise<void>;
+  listReplayEntries(childIds: readonly number[], epoch: string): Promise<readonly ReplayEntry[]>;
+  resolveReplay(eventId: string, epoch: string, receipt?: string): Promise<void>;
+  readBookProgress(child: number, epoch: string, book: string, version: number, cycle?: string):
+    Promise<{ items: readonly string[]; completed: boolean; rereadCount: number }>;
   readTaskActivity(childId: number, learningDay: string, streamEpoch?: string): Promise<TaskActivity>;
   readPullCursor(scope: string): Promise<string>;
 }

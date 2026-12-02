@@ -42,6 +42,7 @@
 
       <text v-if="hintText" class="home-hint" data-testid="home-hint" aria-live="polite">{{ hintText }}</text>
       <view v-if="connection.paired" class="home-actions">
+        <PrimaryCandyButton label="点读绘本" variant="soft" test-id="home-book" @click="openBook" />
         <PrimaryCandyButton
           v-if="freePracticeAvailable && (!store.progress || store.progress.allRequiredCompleted)"
           label="自由复习"
@@ -268,6 +269,10 @@ async function onStart(): Promise<void> {
   }
   if (!await store.refresh()) await connection.sync();
   if (store.nextRoute) uni.navigateTo({ url: store.nextRoute });
+}
+
+function openBook(): void {
+  uni.navigateTo({ url: "/pages/book/index" });
 }
 
 function syncHome(): void {
