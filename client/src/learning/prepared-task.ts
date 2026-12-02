@@ -9,6 +9,7 @@ export interface PreparedTodayTask {
   readonly lessonId: string;
   readonly lessonVersion: number;
   readonly requiredStepIds: readonly LearningStepId[];
+  readonly completionRuleVersion?: number;
 }
 
 export interface KeyValueStorage {
@@ -65,6 +66,9 @@ export function parsePreparedTodayTask(raw: unknown): PreparedTodayTask | null {
       steps.push(item);
     }
   }
+  const ruleVersion = isPlainRecord(raw.snapshot) ? raw.snapshot.completionRuleVersion : raw.completionRuleVersion;
+  const completionRuleVersion = typeof ruleVersion === "number" && Number.isSafeInteger(ruleVersion) && ruleVersion > 0
+    ? ruleVersion : undefined;
   return {
     taskId,
     childId,
@@ -72,6 +76,7 @@ export function parsePreparedTodayTask(raw: unknown): PreparedTodayTask | null {
     lessonId,
     lessonVersion,
     requiredStepIds: steps,
+    ...(completionRuleVersion !== undefined ? { completionRuleVersion } : {}),
   };
 }
 

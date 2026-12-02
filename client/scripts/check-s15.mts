@@ -4,6 +4,8 @@ import { test, type TestContext } from "node:test";
 
 import { createContentPackApi, parseContentPackManifest, type ContentPackManifest } from "../src/api/content-packs.ts";
 import { ApiResponseError } from "../src/api/errors.ts";
+import { ANIMALS_LESSON_V1 } from "../src/learning/animals-lesson.ts";
+import { cachedFreePracticeMedia } from "../src/learning/free-practice.ts";
 import { installContentPack, listInstalledContentPacks } from "../src/media/content-pack-cache.ts";
 import { MEDIA_CACHE_NAME, releaseResolvedMediaUrls, resolveMediaUrl } from "../src/media/media-assets.ts";
 
@@ -145,7 +147,16 @@ test("MIME、大小和部分响应不匹配时旧缓存仍可读取", async (t) 
   assert.deepEqual(await storage.keys(), [MEDIA_CACHE_NAME]);
 });
 
-test("完整版本才可读取，完成较慢的旧下载不会回退当前版本", async (t) => {
+test("完整版本才可读取，完成较慢的旧下载不会回退当前版本", { timeout: 5_000 }, async (t) => {
+  // 这个用例模拟不支持 Web Locks 的环境，允许两个安装流程同时推进。
+  if (globalThis.navigator?.locks) {
+    const original = Object.getOwnPropertyDescriptor(globalThis.navigator, "locks");
+    Object.defineProperty(globalThis.navigator, "locks", { configurable: true, value: undefined });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis.navigator, "locks", original);
+      else Reflect.deleteProperty(globalThis.navigator, "locks");
+    });
+  }
   const storage = setup(t);
   await installVersion(storage, 1);
   await playableAudio();
@@ -229,4 +240,23 @@ test("目录翻页选择兼容课程版本，过期的清单不换成其他版�
     "/api/v1/content/packs/animals-l0/manifest?version=2",
   ]);
   assert.equal(assets.length, 2);
+});
+
+test("自由复习要求同一已安装版本实际包含配对需要的全部素材", async (t) => {
+  const storage = setup(t);
+  const assets = ANIMALS_LESSON_V1.lexemes.flatMap((lexeme) => [
+    { path: lexeme.audioKey, mime: "audio/mpeg" },
+    { path: lexeme.imageKey, mime: "image/svg+xml" },
+  ]).map((asset) => ({
+    ...asset, size: Buffer.byteLength(asset.path), sha256: createHash("sha256").update(asset.path).digest("hex"),
+  }));
+  const byPath = new Map(assets.map((asset) => [asset.path, asset]));
+  await installContentPack({ ...manifest(1), assets }, storage.asCacheStorage(), async (input) => {
+    const asset = byPath.get(String(input).slice("/media/".length))!;
+    return new Response(asset.path, { headers: { "Content-Type": asset.mime } });
+  });
+  const pack = (await listInstalledContentPacks(storage.asCacheStorage()))[0]!;
+  assert.equal((await cachedFreePracticeMedia(storage.asCacheStorage()))?.size, assets.length);
+  storage.entries.get(pack.cacheName)?.delete("/media/" + assets[0]!.path);
+  assert.equal(await cachedFreePracticeMedia(storage.asCacheStorage()), null);
 });

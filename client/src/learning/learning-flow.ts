@@ -20,6 +20,7 @@ import { readPreparedTodayTask, type KeyValueStorage, type PreparedTodayTask } f
 import { createUuidV4, shanghaiLearningDay } from "./uuid";
 
 const OUTBOX_RESTORE_LIMIT = 500;
+const SERVER_GRADED_RECOGNIZE = 3;
 
 export interface StepProgressSummary {
   readonly stepId: LearningStepId;
@@ -85,7 +86,7 @@ export function deriveLessonProgress(
   let readWholeDone = false;
   let gameDone = false;
 
-  const items = activity?.items ?? outboxEntries.filter((entry) => entry.childId === task.childId
+  const items = activity?.items ?? outboxEntries.filter((entry) => entry.context !== "FREE" && entry.childId === task.childId
     && shanghaiLearningDay(entry.occurredAt) === task.learningDay);
   const pendingForTask = activity?.pendingOutboxCount ?? items.length;
   for (const entry of items) {
@@ -103,6 +104,12 @@ export function deriveLessonProgress(
         handled.add(entry.targetId);
       }
     } else if (entry.stepId === "step-recognize") {
+      if ("payload" in entry && entry.payload) {
+        const answer = entry.payload;
+        const question = lesson.questions.find((item) => item.questionId === answer.questionId);
+        if (!question?.options.some((option) => option.optionId === answer.selectedOptionIds[0]
+            && option.lexemeId === question.correctLexemeId)) continue;
+      }
       if (!entry.targetId) {
         recognizeWholeDone = true;
       } else if (validQuestions.has(entry.targetId)) {
@@ -259,7 +266,6 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
     retryDrafts.set(key, action);
     try {
       await repository.saveLearningAction(action);
-      retryDrafts.delete(key);
       const updated = await loadProgress();
       if (!updated) {
         return {
@@ -268,6 +274,7 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
           retryAction: action,
         };
       }
+      retryDrafts.delete(key);
       return { saved: true, progress: updated };
     } catch (error) {
       const feedback = feedbackForSaveFailure(error);
@@ -283,6 +290,7 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
     targetId: string,
     expectedTaskId?: string,
     reason?: MicrophoneSkipReason,
+    answer?: { readonly optionId: string; readonly sessionId: string },
   ): Promise<SaveActionOutcome> {
     const current = await loadProgress();
     const occurredAt = now().toISOString();
@@ -306,18 +314,42 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
       };
     }
 
+    const question = answer ? current.lesson.questions.find((item) => item.questionId === targetId) : undefined;
+    const selected = answer && question?.options.find((option) => option.optionId === answer.optionId);
+    if (answer && (!question || !selected)) {
+      return {
+        saved: false,
+        message: "这道题的选项无效，没有保存",
+        retryAction: { childId: current.task.childId, occurredAt, eventId: createEventId(), ...details },
+      };
+    }
+    const selection = answer && question && selected ? {
+      taskId: current.task.taskId,
+      questionId: question.questionId,
+      questionVersion: current.task.lessonVersion,
+      lexemeId: question.correctLexemeId,
+      selectedOptionIds: [selected.optionId] as const,
+      sessionId: answer.sessionId,
+      correct: selected.lexemeId === question.correctLexemeId,
+    } : undefined;
+    const graded = selection && (current.task.completionRuleVersion ?? 0) >= SERVER_GRADED_RECOGNIZE;
+    if (selection && !graded && !selection.correct) {
+      return { saved: true, progress: current };
+    }
+
     const alreadyDone = current.steps[stepId].completedTargetIds.includes(targetId);
     const needsSupplement = !reason && stepId === "step-speak" && current.speakSkippedIds.includes(targetId);
     if (alreadyDone && !needsSupplement) {
       return { saved: true, progress: current };
     }
 
-    const key = `${current.task.learningDay}:${draftKey(current.task.childId, stepId, targetId)}:${reason ?? details.eventType}`;
+    const key = `${current.task.taskId}:${draftKey(current.task.childId, stepId, targetId)}:${graded ? selection.selectedOptionIds[0] : reason ?? details.eventType}`;
     const action: LearningAction = retryDrafts.get(key) ?? {
       childId: current.task.childId,
       occurredAt,
       eventId: createEventId(),
       ...details,
+      ...(graded ? { eventType: "QUESTION_ANSWERED", context: "COURSE", selection } as const : {}),
     };
     return persistAction(action, key);
   }
@@ -326,6 +358,12 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
     stepId: Exclude<LearningStepId, "step-game">, targetId: string, expectedTaskId?: string,
   ): Promise<SaveActionOutcome> {
     return recordItem(stepId, targetId, expectedTaskId);
+  }
+
+  function recordQuestionAnswer(
+    questionId: string, optionId: string, sessionId: string, expectedTaskId: string,
+  ): Promise<SaveActionOutcome> {
+    return recordItem("step-recognize", questionId, expectedTaskId, undefined, { optionId, sessionId });
   }
 
   function recordSpeakSkipped(
@@ -392,6 +430,7 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
   return {
     loadProgress,
     recordItemCompleted,
+    recordQuestionAnswer,
     recordSpeakSkipped,
     recordCourseGameCompleted,
     clearPendingDrafts,

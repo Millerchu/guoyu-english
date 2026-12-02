@@ -17,7 +17,7 @@ S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/sy
 | ArtifactId | `guoyu-english-server` |
 | ORM | MyBatis-Plus 3.5.18。不引入 Spring Data JPA |
 | 数据库 | PostgreSQL 16+。集成测试镜像 `postgres:16` |
-| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V6__content_pack.sql` |
+| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V6_1__question_attempt_and_free_practice.sql` |
 
 ## 模块划分
 

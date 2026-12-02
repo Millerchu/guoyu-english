@@ -53,7 +53,7 @@
           tabindex="0"
           :data-option-id="option.optionId"
           :data-lexeme-id="option.lexemeId"
-          @click="onSelectOption(option.optionId, option.lexemeId)"
+          @click="onSelectOption(option.optionId)"
         >
           <image
             class="option-image"
@@ -111,11 +111,13 @@ import LessonProgressHeader from "../../components/LessonProgressHeader.vue";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import SaveStatusBanner from "../../components/SaveStatusBanner.vue";
 import { HOME_ROUTE, STEP_TITLES } from "../../learning/animals-lesson";
+import { createUuidV4 } from "../../learning/uuid";
 import { createAudioPlayer, preloadResolvedMediaUrls, resolveMediaUrl } from "../../media";
 import { useLearningStore } from "../../stores/learning";
 
 const store = useLearningStore();
 const player = createAudioPlayer();
+const sessionId = createUuidV4();
 
 const currentIndex = ref(0);
 const initializedIndex = ref(false);
@@ -123,6 +125,7 @@ const isPlaying = ref(false);
 const audioError = ref<string | null>(null);
 const feedbackState = ref<"idle" | "try-again" | "correct">("idle");
 const lastWrongOptionId = ref<string | null>(null);
+const pendingOptionId = ref<string | null>(null);
 const mediaUrls = ref<Readonly<Record<string, string>>>({});
 
 const questions = computed(() => store.progress?.lesson.questions ?? []);
@@ -217,7 +220,7 @@ onBeforeUnmount(() => {
 });
 
 function selectIndex(index: number): void {
-  if (index < 0 || index >= questions.value.length || isSaving.value) {
+  if (index < 0 || index >= questions.value.length || isSaving.value || pendingOptionId.value) {
     return;
   }
   player.stop();
@@ -250,35 +253,23 @@ async function onPlayPrompt(): Promise<void> {
   });
 }
 
-async function persistQuestion(questionId: string): Promise<void> {
-  const outcome = await store.saveItem("step-recognize", questionId);
-  if (outcome.saved) {
-    feedbackState.value = "correct";
-    lastWrongOptionId.value = null;
-  }
-}
-
-async function onSelectOption(optionId: string, lexemeId: string): Promise<void> {
-  const q = currentQuestion.value;
-  if (!q || isSaving.value || isCurrentCompleted.value) {
-    return;
-  }
-  store.clearSaveError();
-  if (lexemeId !== q.correctLexemeId) {
-    feedbackState.value = "try-again";
-    lastWrongOptionId.value = optionId;
-    return;
-  }
-  lastWrongOptionId.value = null;
-  await persistQuestion(q.questionId);
+async function onSelectOption(optionId: string): Promise<void> {
+  if (pendingOptionId.value || isSaving.value || isCurrentCompleted.value) return;
+  pendingOptionId.value = optionId;
+  await onRetrySave();
 }
 
 async function onRetrySave(): Promise<void> {
-  const q = currentQuestion.value;
-  if (!q || isSaving.value) {
-    return;
-  }
-  await persistQuestion(q.questionId);
+  const question = currentQuestion.value;
+  const option = question?.options.find((item) => item.optionId === pendingOptionId.value);
+  if (!question || !option || isSaving.value || isCurrentCompleted.value) return;
+  const outcome = await store.saveQuestionAnswer(question.questionId, option.optionId, sessionId);
+  if (!outcome.saved) return;
+
+  const correct = option.lexemeId === question.correctLexemeId;
+  feedbackState.value = correct ? "correct" : "try-again";
+  lastWrongOptionId.value = correct ? null : option.optionId;
+  pendingOptionId.value = null;
 }
 
 function onAdvance(): void {

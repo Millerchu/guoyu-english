@@ -41,6 +41,11 @@ public class DailyRewards {
         } else if (target != null && mapper.completedTargets(child, day, step) < ANIMALS_ACTIVITY_ITEMS) {
             return;
         }
+        completeStep(child, day, step);
+    }
+
+    public void completeStep(long child, LocalDate day, String step) {
+        String prefix = child + ":" + day + ":";
         if (mapper.progress(child, day, step) == 0) {
             return;
         }

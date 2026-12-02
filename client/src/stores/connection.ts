@@ -126,13 +126,14 @@ export const useConnectionStore = defineStore("connection", () => {
     const bound = { ...session, streamEpoch: epoch };
     if (!session.streamEpoch) saveDeviceSession(bound);
 
+    const runner = createSyncRunner(learningRepository, transport);
+    await runner.push(epoch, session.binding.childIds);
+
     const task = await createDeviceLearningApi(options).today(session.selectedChildId);
     if (!findAnimalsLessonContent(task.lessonId, task.lessonVersion)) throw new SyncRejectedError("UNSUPPORTED_LESSON");
     saveDeviceSession({ ...bound, task });
     await learning.refresh();
 
-    const runner = createSyncRunner(learningRepository, transport);
-    await runner.push(epoch, session.binding.childIds);
     const childId = String(session.selectedChildId);
     const cursor = await learningRepository.readPullCursor(pullScope(epoch, childId));
     await runner.pull({ childId, streamEpoch: epoch, cursor, limit: 100 });

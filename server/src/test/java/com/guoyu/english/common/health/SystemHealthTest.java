@@ -68,7 +68,7 @@ class SystemHealthTest {
     }
 
     @Test
-    void flywayAppliesThroughDailyAssignmentOnPostgres16() throws Exception {
+    void flywayAppliesAllMigrationsOnPostgres16() throws Exception {
         assertThat(POSTGRES.getDockerImageName()).contains("postgres:16");
         assertThat(sqlSessionFactory).isNotNull();
         String baseline = Files.readString(Path.of("src/main/resources/db/migration/V1__baseline.sql"));
@@ -88,7 +88,7 @@ class SystemHealthTest {
                     scripts.add(history.getString("script"));
                     assertThat(history.getBoolean("success")).isTrue();
                 }
-                assertThat(versions).containsExactly("1", "2", "3", "4", "5", "5.1", "6");
+                assertThat(versions).containsExactly("1", "2", "3", "4", "5", "5.1", "6", "6.1");
                 assertThat(scripts).containsExactly(
                         "V1__baseline.sql",
                         "V2__course_media.sql",
@@ -96,7 +96,8 @@ class SystemHealthTest {
                         "V4__sync_ledger.sql",
                         "V5__daily_assignment.sql",
                         "V5_1__freeze_assignment_windows.sql",
-                        "V6__content_pack.sql");
+                        "V6__content_pack.sql",
+                        "V6_1__question_attempt_and_free_practice.sql");
             }
             try (ResultSet tables = statement.executeQuery(
                     "SELECT table_name FROM information_schema.tables "

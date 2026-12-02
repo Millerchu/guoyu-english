@@ -10,9 +10,27 @@ export type LearningStepId =
   | "step-read"
   | "step-game";
 
-export type LearningEventType = "STEP_FINISHED" | "STEP_SKIPPED" | "GAME_FINISHED";
+export type LearningEventType =
+  "STEP_FINISHED" | "STEP_SKIPPED" | "GAME_FINISHED" | "QUESTION_ANSWERED" | "PRACTICE_FINISHED";
 
-export type LearningContext = "COURSE";
+export type LearningContext = "COURSE" | "FREE";
+
+export interface QuestionSelection {
+  readonly taskId: string;
+  readonly questionId: string;
+  readonly questionVersion: number;
+  readonly lexemeId: string;
+  readonly selectedOptionIds: readonly [string];
+  readonly sessionId: string;
+}
+
+export interface QuestionAnswerPayload extends QuestionSelection {
+  readonly activityType: "RECOGNIZE";
+  readonly attemptGroupId: string;
+  readonly attemptId: string;
+  readonly attemptNo: number;
+  readonly deviceActionSeq: number;
+}
 
 export type MicrophoneSkipReason = "MIC_PERMISSION_DENIED" | "MIC_UNAVAILABLE";
 
@@ -25,6 +43,7 @@ export interface LearningAction {
   readonly targetId?: string;
   readonly context?: LearningContext;
   readonly reason?: MicrophoneSkipReason;
+  readonly selection?: QuestionSelection & { readonly correct: boolean };
 }
 
 export interface EventSettlement {
@@ -48,6 +67,7 @@ export interface OutboxEntry {
   readonly targetId?: string;
   readonly context?: LearningContext;
   readonly reason?: MicrophoneSkipReason;
+  readonly payload?: QuestionAnswerPayload;
 }
 
 /**

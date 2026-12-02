@@ -83,14 +83,10 @@ class LearningCalendarIntegrationTest {
                 "SELECT sentence_id FROM lesson_step_sentence WHERE step_id='step-speak' ORDER BY sort_order",
                 String.class);
 
-        // 选择当前月内连续两天（避开 1 号跨月，确保两天落在同一个查询月份内）
-        LocalDate todayShanghai = LocalDate.now(SHANGHAI);
-        LocalDate dayTwo = todayShanghai.getDayOfMonth() >= 2 ? todayShanghai : todayShanghai;
-        LocalDate dayOne = dayTwo.getDayOfMonth() >= 2 ? dayTwo.minusDays(1) : dayTwo.minusDays(2);
-        if (dayOne.getMonth() != dayTwo.getMonth()) {
-            dayTwo = dayOne;
-            dayOne = dayTwo.minusDays(1);
-        }
+        // 在同一月选择连续两个已经结束的学习日，覆盖兼容的历史三步任务。
+        LocalDate dayTwo = LocalDate.now(SHANGHAI).minusDays(1);
+        if (dayTwo.getDayOfMonth() == 1) dayTwo = dayTwo.minusDays(1);
+        LocalDate dayOne = dayTwo.minusDays(1);
         YearMonth queryMonth = YearMonth.from(dayOne);
 
         // 上海时间 dayOne 23:30 与 dayTwo 00:30（UTC 同一天，但上海时区跨日）
