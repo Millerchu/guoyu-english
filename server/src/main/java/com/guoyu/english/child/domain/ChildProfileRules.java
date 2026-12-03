@@ -26,6 +26,15 @@ public final class ChildProfileRules {
     private ChildProfileRules() {
     }
 
+    /** 读取历史档案时兼容缺省或无效的时区。 */
+    public static ZoneId resolveStoredZone(String timezoneId) {
+        try {
+            return ZoneId.of(timezoneId == null || timezoneId.isBlank() ? DEFAULT_TIMEZONE : timezoneId.trim());
+        } catch (DateTimeException exception) {
+            return ZoneId.of(DEFAULT_TIMEZONE);
+        }
+    }
+
     public static ChildDraft normalize(CreateChildRequest request) {
         if (request == null || request.hasUnknownFields()) {
             throw invalid();

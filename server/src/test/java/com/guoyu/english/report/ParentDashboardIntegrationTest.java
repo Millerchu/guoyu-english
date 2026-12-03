@@ -1,6 +1,8 @@
 package com.guoyu.english.report;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -149,6 +151,9 @@ class ParentDashboardIntegrationTest {
             push(childDeviceToken, epoch, new PushEvent(
                     UUID.randomUUID().toString(), childId, now, "STEP_SKIPPED", "step-speak",
                     speakSentences.get(0), "COURSE", MicrophoneSkipReason.MIC_PERMISSION_DENIED));
+            push(parentDeviceToken, epoch, new PushEvent(
+                    UUID.randomUUID().toString(), childId, now, "STEP_SKIPPED", "step-speak",
+                    speakSentences.get(0), "COURSE", MicrophoneSkipReason.MIC_PERMISSION_DENIED));
             // 第 2 句先跳过再补录成功
             push(childDeviceToken, epoch, new PushEvent(
                     UUID.randomUUID().toString(), childId, now, "STEP_SKIPPED", "step-speak",
@@ -180,6 +185,17 @@ class ParentDashboardIntegrationTest {
             assertThat(childSummary.path("todayPendingSpeakSupplementCount").asInt()).isEqualTo(1);
             assertThat(childSummary.path("todaySpeakSkips")).hasSize(2);
 
+            for (String period : List.of("weekly", "monthly")) {
+                String reportUrl = "/api/v1/parent/reports/" + period + "?childId=" + childId;
+                getJson(reportUrl, childDeviceToken, 400);
+                JsonNode report = getJson(reportUrl, parentToken, 200).path("data");
+                assertThat(report.at("/speakSkips/skippedCount").asInt()).isEqualTo(2);
+                assertThat(report.at("/speakSkips/pendingSupplementCount").asInt()).isEqualTo(1);
+                assertThat(report.at("/speakSkips/microphonePermissionDeniedCount").asInt()).isEqualTo(1);
+                assertThat(report.at("/speakSkips/microphoneUnavailableCount").asInt()).isEqualTo(1);
+                assertThat(report.path("activeDurationSec").isNull()).isTrue();
+            }
+
             // 5. 家长撤销儿童设备后，该设备 Push 被拒（DEVICE_REVOKED）
             var revokeResult = http.perform(delete("/api/v1/parent/devices/" + childDeviceId)
                             .header("Authorization", "Bearer " + parentToken))
@@ -206,6 +222,76 @@ class ParentDashboardIntegrationTest {
             assertThat(capturedLogs).doesNotContain(BOOTSTRAP_CODE);
             assertThat(capturedLogs).doesNotContain(parentToken);
             assertThat(capturedLogs).doesNotContain(childDeviceToken);
+        }
+    }
+
+    @Test
+    void reportWindowsMatchCalendarAndCountOnlyFirstBookCompletion() throws Exception {
+        String parent = postJson("/api/v1/parent/bootstrap", null,
+                Map.of("bootstrapCode", BOOTSTRAP_CODE, "newPin", VALID_PIN), "report-bootstrap", 200)
+                .at("/data/parentToken").asText();
+        long child = reportChild(parent, "Report A");
+        long other = reportChild(parent, "Report B");
+        String pairCode = postJson("/api/v1/parent/pair-codes", parent,
+                Map.of("childIds", List.of(child), "deviceName", "Report device"), null, 200)
+                .at("/data/pairCode").asText();
+        UUID device = UUID.randomUUID();
+        postJson("/api/v1/devices/pair", null, Map.of("deviceId", device, "pairCode", pairCode, "platform", "H5"),
+                null, 200);
+
+        for (String date : List.of("2024-02-25", "2024-02-26", "2024-02-29", "2024-03-01", "2024-03-03", "2024-03-04")) {
+            db.update("INSERT INTO daily_checkin VALUES (?, ?)", child, LocalDate.parse(date));
+        }
+        db.update("INSERT INTO daily_checkin VALUES (?, DATE '2024-02-27')", other);
+        recordBookCycle(child, device, OffsetDateTime.parse("2024-02-29T10:00:00Z"), null);
+        recordBookCycle(child, device, OffsetDateTime.parse("2024-03-02T10:00:00Z"), UUID.randomUUID());
+
+        String base = "/api/v1/parent/reports/";
+        JsonNode week = getJson(base + "weekly?childId=" + child + "&weekStart=2024-02-26", parent, 200).path("data");
+        assertThat(week.path("days")).hasSize(7);
+        assertThat(week.path("periodEnd").asText()).isEqualTo("2024-03-03");
+        assertThat(week.path("completedDayCount").asInt()).isEqualTo(4);
+        assertThat(week.path("completedCourseCount").asInt()).isEqualTo(4);
+        assertThat(week.path("firstReadBookCount").asLong()).isEqualTo(1);
+        assertThat(week.path("consecutiveDays").asInt()).isEqualTo(1);
+
+        JsonNode month = getJson(base + "monthly?childId=" + child + "&month=2024-02", parent, 200).path("data");
+        JsonNode calendar = getJson("/api/v1/learning/calendar?childId=" + child + "&month=2024-02", parent, 200)
+                .path("data");
+        assertThat(month.path("days")).hasSize(29).isEqualTo(calendar.path("days"));
+        assertThat(month.path("completedDayCount").asInt()).isEqualTo(3);
+        assertThat(month.path("firstReadBookCount").asInt()).isEqualTo(1);
+        JsonNode march = getJson(base + "monthly?childId=" + child + "&month=2024-03", parent, 200).path("data");
+        assertThat(march.path("firstReadBookCount").asInt()).isZero();
+        JsonNode otherReport = getJson(base + "monthly?childId=" + other + "&month=2024-02", parent, 200).path("data");
+        assertThat(otherReport.path("completedDayCount").asInt()).isEqualTo(1);
+        assertThat(otherReport.path("firstReadBookCount").asInt()).isZero();
+        getJson(base + "weekly?childId=" + child + "&weekStart=2024-02-27", parent, 400);
+        getJson(base + "monthly?childId=" + child + "&month=2024-13", parent, 400);
+        getJson(base + "monthly?childId=999999", parent, 400);
+
+        db.update("UPDATE parent_session SET expires_at = CURRENT_TIMESTAMP - interval '1 minute'");
+        getJson(base + "weekly?childId=" + child, parent, 400);
+    }
+
+    private long reportChild(String parent, String nickname) throws Exception {
+        return postJson("/api/v1/parent/children", parent, Map.of("nickname", nickname, "ageBand", "AGE_6"),
+                "child-" + UUID.randomUUID(), 200).at("/data/childId").asLong();
+    }
+
+    private void recordBookCycle(long child, UUID device, OffsetDateTime endedAt, UUID cycle) {
+        String book = "little-cat-finds-home";
+        List<String> items = db.queryForList("SELECT item_id FROM book_required_item WHERE book_id = ? AND version = 1",
+                String.class, book);
+        for (String item : items) {
+            UUID event = UUID.randomUUID();
+            db.update("""
+                    INSERT INTO learning_event(event_id, child_id, device_id, learning_day, occurred_at,
+                                               step_id, target_id, request_hash, context)
+                    VALUES (?, ?, ?, ?, ?, 'step-book', ?, repeat('a',64), 'FREE')
+                    """, event, child, device, endedAt.toLocalDate(), endedAt, item);
+            db.update("INSERT INTO book_read_event VALUES (?, ?, ?, 1, ?, ?, ?)",
+                    event, child, book, item, cycle, endedAt);
         }
     }
 

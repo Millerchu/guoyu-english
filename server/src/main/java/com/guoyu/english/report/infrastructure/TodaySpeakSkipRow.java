@@ -1,7 +1,7 @@
 package com.guoyu.english.report.infrastructure;
 
 /**
- * 当日单句跳过录音及补录状态的数据库查询行。
+ * 每个学习日和句子的跳过录音及补录状态。
  */
 public class TodaySpeakSkipRow {
 

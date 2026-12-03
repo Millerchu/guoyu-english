@@ -75,6 +75,10 @@
 			"style": {
 				"navigationBarTitleText": "家长中心"
 			}
+		},
+		{
+			"path": "pages/parent/reports",
+			"style": { "navigationBarTitleText": "学习报告" }
 		}
 	],
 	"globalStyle": {

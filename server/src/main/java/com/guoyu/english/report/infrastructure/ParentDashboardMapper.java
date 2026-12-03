@@ -78,15 +78,16 @@ public interface ParentDashboardMapper {
 
     @Select("""
             WITH latest_skips AS (
-                SELECT DISTINCT ON (value ->> 'targetId')
+                SELECT DISTINCT ON (split_part(resource, ':', 3), value ->> 'targetId')
+                    split_part(resource, ':', 3) AS learning_day_key,
                     value ->> 'targetId' AS target_id,
-                    value ->> 'reason' AS reason,
-                    seq
+                    value ->> 'reason' AS reason
                 FROM sync_change_log
                 WHERE child_id = #{childId}
-                  AND resource LIKE 'daily_speak_skip:' || CAST(#{childId} AS text) || ':' || CAST(#{learningDay} AS text) || ':%'
+                  AND starts_with(resource, 'daily_speak_skip:' || CAST(#{childId} AS text) || ':')
+                  AND split_part(resource, ':', 3) BETWEEN CAST(#{start} AS text) AND CAST(#{end} AS text)
                   AND value ->> 'targetId' IS NOT NULL
-                ORDER BY value ->> 'targetId', seq DESC
+                ORDER BY split_part(resource, ':', 3), value ->> 'targetId', seq DESC
             )
             SELECT
                 ls.target_id,
@@ -95,14 +96,17 @@ public interface ParentDashboardMapper {
                     SELECT 1
                     FROM star_ledger sl
                     WHERE sl.child_id = #{childId}
-                      AND sl.grant_key = CAST(#{childId} AS text) || ':' || CAST(#{learningDay} AS text) || ':SPEAK_STAR:' || ls.target_id
+                      AND sl.grant_key = CAST(#{childId} AS text) || ':' || ls.learning_day_key || ':SPEAK_STAR:' || ls.target_id
                 ) AS supplemented
             FROM latest_skips ls
-            ORDER BY ls.target_id
+            ORDER BY ls.learning_day_key, ls.target_id
             """)
-    List<TodaySpeakSkipRow> listTodaySpeakSkips(
-            @Param("childId") long childId,
-            @Param("learningDay") LocalDate learningDay);
+    List<TodaySpeakSkipRow> listSpeakSkips(@Param("childId") long childId,
+                                         @Param("start") LocalDate start, @Param("end") LocalDate end);
+
+    default List<TodaySpeakSkipRow> listTodaySpeakSkips(long childId, LocalDate learningDay) {
+        return listSpeakSkips(childId, learningDay, learningDay);
+    }
 
     @Select("SELECT COALESCE(MAX(seq), 0) FROM sync_change_log WHERE child_id = #{childId}")
     long findLastSyncCursor(@Param("childId") long childId);
