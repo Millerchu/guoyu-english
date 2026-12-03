@@ -113,17 +113,21 @@ class LessonQueryTest {
         assertThat(POSTGRES.getDockerImageName()).contains("postgres:16");
         try (Connection connection = dataSource.getConnection();
                 Statement statement = connection.createStatement()) {
-            assertThat(count(statement, "SELECT count(*) FROM course_theme")).isEqualTo(1);
-            assertThat(count(statement, "SELECT count(*) FROM lesson")).isEqualTo(1);
-            assertThat(count(statement, "SELECT count(*) FROM lesson_step")).isEqualTo(4);
-            assertThat(count(statement, "SELECT count(*) FROM lexeme")).isEqualTo(5);
-            assertThat(count(statement, "SELECT count(*) FROM lesson_sentence")).isEqualTo(5);
-            assertThat(count(statement, "SELECT count(*) FROM lesson_question")).isEqualTo(5);
-            assertThat(count(statement, "SELECT count(*) FROM lesson_option")).isEqualTo(5);
-            assertThat(count(statement, "SELECT count(*) FROM media_asset WHERE storage_key NOT LIKE 'book/%'")).isEqualTo(15);
+            assertThat(count(statement, "SELECT count(*) FROM course_theme WHERE theme_id = 'theme-animals'")).isEqualTo(1);
+            assertThat(count(statement, "SELECT count(*) FROM lesson WHERE lesson_id = 'animals-001' AND version = 1")).isEqualTo(1);
+            assertThat(count(statement, "SELECT count(*) FROM lesson_step WHERE lesson_id = 'animals-001' AND lesson_version = 1")).isEqualTo(4);
+            assertThat(count(statement, "SELECT count(*) FROM lexeme WHERE theme_id = 'theme-animals'")).isEqualTo(5);
+            assertThat(count(statement, "SELECT count(*) FROM lesson_sentence WHERE lesson_id = 'animals-001' AND lesson_version = 1")).isEqualTo(5);
+            assertThat(count(statement, "SELECT count(*) FROM lesson_question WHERE lesson_id = 'animals-001' AND lesson_version = 1")).isEqualTo(5);
+            assertThat(count(statement, "SELECT count(*) FROM lesson_option WHERE lesson_id = 'animals-001' AND lesson_version = 1")).isEqualTo(5);
+            assertThat(count(statement,
+                    "SELECT count(*) FROM media_asset WHERE storage_key LIKE 'image/animals/%' OR storage_key LIKE 'audio/animals/%'"))
+                    .isEqualTo(15);
             try (ResultSet options = statement.executeQuery(
                     "SELECT question_id, count(*) AS option_count "
-                            + "FROM lesson_question_option GROUP BY question_id ORDER BY question_id")) {
+                            + "FROM lesson_question_option "
+                            + "WHERE lesson_id = 'animals-001' AND lesson_version = 1 "
+                            + "GROUP BY question_id ORDER BY question_id")) {
                 int questions = 0;
                 while (options.next()) {
                     questions++;

@@ -140,7 +140,7 @@ class ParentDashboardIntegrationTest {
             // 3. 儿童设备推送今日学习进度（含 S13 跳过录音与部分补录）
             String epoch = getJson("/api/v1/sync/status", childDeviceToken, 200).at("/data/streamEpoch").asText();
             List<String> speakSentences = db.queryForList(
-                    "SELECT sentence_id FROM lesson_step_sentence WHERE step_id='step-speak' ORDER BY sort_order",
+                    "SELECT sentence_id FROM lesson_step_sentence WHERE lesson_id='animals-001' AND lesson_version=1 AND step_id='step-speak' ORDER BY sort_order",
                     String.class);
             Instant now = Instant.now();
             push(childDeviceToken, epoch, new PushEvent(

@@ -17,7 +17,7 @@ S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/sy
 | ArtifactId | `guoyu-english-server` |
 | ORM | MyBatis-Plus 3.5.18。不引入 Spring Data JPA |
 | 数据库 | PostgreSQL 16+。集成测试镜像 `postgres:16` |
-| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V10__streak_badges.sql` |
+| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V11__colors_theme.sql` |
 
 ## 模块划分
 
@@ -61,7 +61,7 @@ com.guoyu.english
 | GET | `/api/v1/content/packs/{packId}/manifest?version=` | 有效设备令牌。返回指定版本的冻结清单 |
 | GET | `/api/v1/phonics/today?childId=` | 有效设备令牌且绑定该儿童。领取六道自然拼读题与媒体清单，供本机作答 |
 | GET | `/api/v1/rewards/summary?childId=` | 有效设备令牌且绑定该儿童。查询确认星总数、连续天数和已获得徽章 |
-| GET | `/api/v1/lessons/{lessonId}?version=` | 已发布课程。`animals-001` 的 `version=1` 返回主题、五个词、五个句子和听、说、认、读四步。未知课或未知版本为 400 `INVALID_ARGUMENT`。本接口仍不校验设备令牌 |
+| GET | `/api/v1/lessons/{lessonId}?version=` | 已发布课程。已发布 `animals-001` 与 `colors-001` 的 `version=1`，返回主题、五个词、五个句子和听、说、认、读四步。未知课或未知版本为 400 `INVALID_ARGUMENT`。本接口仍不校验设备令牌 |
 | POST | `/api/v1/parent/bootstrap` | 正文是引导码和新 PIN，请求头带 `Idempotency-Key`。成功后创建唯一家庭并返回 15 分钟 `parentToken` |
 | POST | `/api/v1/parent/children` | 家长会话。昵称、`ageBand`（`AGE_5` / `AGE_6` / `AGE_7`）、每日分钟数、IANA 时区。建档同事务发行七天任务，相同幂等键和载荷返回原儿童 |
 | GET | `/api/v1/parent/children` | 家长会话。空库时 `data` 为 `[]` |

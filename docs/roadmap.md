@@ -621,6 +621,8 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 验收标准：新课可查询。动物课仍能学完。
 - 不要碰：`animals-001` 的 ID、词条和题目。不要一次提交多个主题，也不要另做一节重复的 Animals。
 - 风险：改共用组件时要再走一遍动物课最短路径。
+- 实施（主题 1：Colors，`V11__colors_theme.sql`，2026-12-03 合入主干）：新增主题 `theme-colors`、课节 `colors-001` 版本 1 与冻结资源包 `colors-l0` 版本 1。包含五个自制几何 SVG（[`image/colors/MANIFEST.md`](../media-samples/image/colors/MANIFEST.md)）与十段离线慢速英文示范音（[`audio/colors/MANIFEST.md`](../media-samples/audio/colors/MANIFEST.md)，沿用 `tts.config.yaml` 默认参数 `0.80 / 600 / 900 / 400`），不改动 `animals-001` 及奖励规则。Numbers 主题按规则留待独立 PR。
+- 本机验证（2026-12-03）：独立 PostgreSQL 16.14 实库应用 Flyway `V1`–`V11`，服务端 20 个测试类共 47 项测试通过（含 `ColorsThemeManifestTest`、`ColorsThemeIntegrationTest` 及既有任务、同步、拼读、奖励、日历与家长概览回归）；5 个强依赖 Docker Testcontainers 的测试类（`SystemHealthTest`、`LessonQueryTest`、`ContentPackTest`、`OnboardingFlowTest`、`PinAttemptDelayTest`）与 `RecordingIntegrationTest` 本机未运行 Docker。客户端通过 `type-check`、66 项自动检查与 `build:h5`。Android 真机与家庭 NAS 待验收。
 
 ## S28 Android 本地实现
 

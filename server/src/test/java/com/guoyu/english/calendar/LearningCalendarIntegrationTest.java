@@ -80,7 +80,7 @@ class LearningCalendarIntegrationTest {
         String epoch = readJson("/api/v1/sync/status", deviceOne, 200).at("/data/streamEpoch").asText();
 
         List<String> speakSentences = db.queryForList(
-                "SELECT sentence_id FROM lesson_step_sentence WHERE step_id='step-speak' ORDER BY sort_order",
+                "SELECT sentence_id FROM lesson_step_sentence WHERE lesson_id='animals-001' AND lesson_version=1 AND step_id='step-speak' ORDER BY sort_order",
                 String.class);
 
         // 在同一月选择连续两个已经结束的学习日，覆盖兼容的历史三步任务。
