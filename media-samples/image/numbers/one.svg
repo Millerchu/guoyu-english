@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <title>One counting dot</title>
+  <rect x="1" y="1" width="238" height="158" rx="23" fill="#f0f5ff"/>
+  <rect x="17.5" y="34" width="205" height="92" rx="9" fill="#fff" stroke="#a6b7d5" stroke-width="2"/>
+  <path d="M58.5 34v92m41-92v92m41-92v92m41-92v92M17.5 80h205" fill="none" stroke="#a6b7d5" stroke-width="2"/>
+  <g fill="#2853ae">
+    <circle cx="38" cy="57" r="13"/>
+  </g>
+</svg>

@@ -1,3 +1,4 @@
 # 课程清单以 SVG 原始字节校验 SHA-256。
 media-samples/image/animals/*.svg text eol=lf
 media-samples/image/colors/*.svg text eol=lf
+media-samples/image/numbers/*.svg text eol=lf

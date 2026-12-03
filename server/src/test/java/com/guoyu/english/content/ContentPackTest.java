@@ -77,7 +77,8 @@ class ContentPackTest {
     @Test
     void publishedManifestMatchesEveryAnimalAssetAndKeepsFrozenMetadata() throws Exception {
         JsonNode catalogue = data(get(cataloguePath(childId), deviceToken));
-        assertThat(catalogue.path("packs")).hasSize(2);
+        assertThat(catalogue.path("packs")).map(pack -> pack.path("packId").asText())
+                .containsExactly("animals-l0", "colors-l0", "numbers-l0");
         assertThat(catalogue.at("/packs/0/packId").asText()).isEqualTo("animals-l0");
         assertThat(catalogue.at("/packs/0/version").asInt()).isEqualTo(1);
         assertThat(catalogue.at("/packs/0/lessonId").asText()).isEqualTo("animals-001");
@@ -129,7 +130,8 @@ class ContentPackTest {
             String cursor = first.path("nextCursor").asText();
             JsonNode second = data(get(cataloguePath(childId) + "&cursor=" + cursor, deviceToken));
             assertThat(second.path("packs")).map(pack -> pack.path("packId").asText() + ":" + pack.path("version").asInt())
-                    .containsExactly("catalogue-test:3", "catalogue-test:2", "catalogue-test:1", "colors-l0:1");
+                    .containsExactly("catalogue-test:3", "catalogue-test:2", "catalogue-test:1",
+                            "colors-l0:1", "numbers-l0:1");
             assertThat(second.path("nextCursor").isNull()).isTrue();
         } finally {
             jdbc.update("DELETE FROM content_pack WHERE pack_id = 'catalogue-test'");

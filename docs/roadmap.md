@@ -57,7 +57,7 @@
 | S24 | 一组自然拼读 | 已合并 | [#19](https://github.com/Millerchu/guoyu-english/pull/19) | Codex | 2026-12-03 |
 | S25 | 奖励页和连续徽章 | 已合并 | [#20](https://github.com/Millerchu/guoyu-english/pull/20) | Codex | 2026-12-03 |
 | S26 | 周报和月报 | 已合并 | | Codex | 2026-12-03 |
-| S27 | 按主题扩充，一主题一个 PR | 可开始 | | | |
+| S27 | 按主题扩充，一主题一个 PR | 进行中 | | Codex（Numbers） | |
 | S28 | Android 本地库 | 可开始 | | | |
 | S29 | 家庭局域网验收 | 等待依赖 | | | |
 
@@ -625,6 +625,8 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 风险：改共用组件时要再走一遍动物课最短路径。
 - 实施（主题 1：Colors，`V11__colors_theme.sql`，2026-12-03 合入主干）：新增主题 `theme-colors`、课节 `colors-001` 版本 1 与冻结资源包 `colors-l0` 版本 1。包含五个自制几何 SVG（[`image/colors/MANIFEST.md`](../media-samples/image/colors/MANIFEST.md)）与十段离线慢速英文示范音（[`audio/colors/MANIFEST.md`](../media-samples/audio/colors/MANIFEST.md)，沿用 `tts.config.yaml` 默认参数 `0.80 / 600 / 900 / 400`），不改动 `animals-001` 及奖励规则。Numbers 主题按规则留待独立 PR。
 - 本机验证（2026-12-03）：独立 PostgreSQL 16.14 实库应用 Flyway `V1`–`V11`，服务端 20 个测试类共 47 项测试通过（含 `ColorsThemeManifestTest`、`ColorsThemeIntegrationTest` 及既有任务、同步、拼读、奖励、日历与家长概览回归）；5 个强依赖 Docker Testcontainers 的测试类（`SystemHealthTest`、`LessonQueryTest`、`ContentPackTest`、`OnboardingFlowTest`、`PinAttemptDelayTest`）与 `RecordingIntegrationTest` 本机未运行 Docker。客户端通过 `type-check`、66 项自动检查与 `build:h5`。Android 真机与家庭 NAS 待验收。
+- 实施（主题 2，Numbers，`V12__numbers_theme.sql`）：发布 `theme-numbers` 下的 `numbers-001` 版本 1 和冻结资源包 `numbers-l0` 版本 1。课程包含 one 到 ten、五句计数短句与十道选图题。素材见[计数卡清单](../media-samples/image/numbers/MANIFEST.md)和[示范音频清单](../media-samples/audio/numbers/MANIFEST.md)。课程经现有[课程与资源包 API](api/api-v1.md#资源包)查询，H5 首页继续领取动物课。
+- Numbers 验收（2026-12-03）：PostgreSQL 16.16 从 V11 升级至 V12，七天已发行任务哈希及 Animals、Colors 课程查询结果一致。390 × 844 Chromium 通过首页配对，使用模拟麦克风完成动物课五步，回显 11 颗已确认星与 1 张贴纸。通过 API 查询数字课，并核验包内 25 个文件的大小和 SHA-256。音频人工听审、Android 真机及家庭 NAS 待验收。
 
 ## S28 Android 本地实现
 

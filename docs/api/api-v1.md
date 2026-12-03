@@ -38,7 +38,7 @@
 
 版本信息含 `packId`、`version`、`lessonId`、`lessonVersion`、`minAppVersion`。目录按包 ID 升序、同包按版本降序分页，每页最多 20 条。下一页传回原 `nextCursor`，末页为 `null`。目录游标用于资源包查询。
 
-`assets` 每项含相对路径 `path`、字节数 `size`、小写十六进制 `sha256` 和 `mime`，文件由同源 `/media/{path}` 提供。当前发布 `animals-l0` 版本 1（对应 `animals-001` 版本 1）与 `colors-l0` 版本 1（对应 `colors-001` 版本 1）。版本的文件元数据在发布时冻结。素材变更时发布新路径及包版本。
+`assets` 每项含相对路径 `path`、字节数 `size`、小写十六进制 `sha256` 和 `mime`，文件由同源 `/media/{path}` 提供。当前发布 `animals-l0`、`colors-l0` 和 `numbers-l0`，均为版本 1，分别对应 `animals-001`、`colors-001` 和 `numbers-001` 的版本 1。版本的文件元数据在发布时冻结。素材变更时发布新路径及包版本。
 
 参数无效或设备未绑定指定儿童返回 400 `INVALID_ARGUMENT`，设备令牌失效返回 401 `DEVICE_REVOKED`，指定版本不存在返回 409 `PACK_VERSION_EXPIRED`。H5 读取目录后领取与当天课节匹配的指定版本。失败时继续使用已安装资源，并在下次在线同步重新读取目录。
 
