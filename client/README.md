@@ -7,6 +7,8 @@ S11 在动物课「听一听、跟我说、认一认、完成页」上接入配�
 
 S18 对新任务保存每次认一认选择，保持离线反馈，回网后由服务端判题。S19 在当天无任务或任务已完成时提供「自由复习」。H5 通过已安装的动物课资源包继续玩配对，离开页面后可续玩。完成复习只同步 `PRACTICE_FINISHED`，星星、每日步骤和打卡保持原值。
 
+S24 从已配对设备的首页进入「自然拼读」（`pages/phonics/index`）。先听字母音，再从三个熟悉的动物词中选择，答对后可重听对应单词。H5 首次在线打开并校验整套素材后，可在已打开的应用内离线续练。练习进度按设备、儿童和内容版本保存在本机，属于独立的自由练习。
+
 ## 技术基线
 
 | 项 | 选型 | 说明 |
@@ -134,6 +136,7 @@ npm run check:s10
 npm run check:s12
 npm run check:s15
 npm run check:s16-s17
+npm run check:s24
 npm run dev:h5
 npm run build:h5
 ```
@@ -141,6 +144,8 @@ npm run build:h5
 `check:storage` 覆盖事务回滚、重试不换 `eventId`、Pull 中途失败不推进游标。它使用 Node 内置的 `node:sqlite` 和 `fake-indexeddb`，不能代替浏览器或 Android 真机。
 
 `check:s15` 覆盖资源校验、下载中断、配额失败、已安装版本保留与目录分页。
+
+`check:s24` 覆盖拼读接口参数、题目与素材引用检查，以及本机进度按设备、儿童与版本隔离。
 
 本机 H5 开发服务器将 `/api/` 代理到 `GUOYU_DEV_API_ORIGIN`，默认是 `http://127.0.0.1:8080`。H5 发布包使用同源的 `/api/` 与 `/media/`。Android 构建时用 `VITE_GUOYU_SERVER_ORIGIN` 配置设备信任的 HTTPS 源地址。
 
