@@ -1,3 +1,5 @@
+import type { StreakSnapshot } from "../api/rewards";
+
 /**
  * 客户端仓储签名。字段只使用共享契约已经点名的标识。
  * S09 实现这些方法；未实现时必须失败，不能假装已经保存。
@@ -130,6 +132,12 @@ export interface TaskActivity {
   readonly stickerGranted: boolean;
 }
 
+export interface RewardActivity {
+  readonly confirmedStars: number;
+  readonly estimatedStars: number;
+  readonly streak: StreakSnapshot | null;
+}
+
 export interface ConnectedLearningRepository extends LearningRepository {
   holdBeforeRecovery(): Promise<void>;
   listReplayEntries(childIds: readonly number[], epoch: string): Promise<readonly ReplayEntry[]>;
@@ -137,5 +145,6 @@ export interface ConnectedLearningRepository extends LearningRepository {
   readBookProgress(child: number, epoch: string, book: string, version: number, cycle?: string):
     Promise<{ items: readonly string[]; completed: boolean; rereadCount: number }>;
   readTaskActivity(childId: number, learningDay: string, streamEpoch?: string): Promise<TaskActivity>;
+  readRewards(childId: number, streamEpoch?: string): Promise<RewardActivity>;
   readPullCursor(scope: string): Promise<string>;
 }

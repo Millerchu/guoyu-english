@@ -13,7 +13,7 @@ import {
 import type { EstimatedStarRule } from "./local-database";
 import { LOCAL_CURSOR_ID, type LocalDatabase, type LocalTransaction } from "./local-database";
 import { shanghaiLearningDay } from "../learning/uuid";
-import { pullScope, readTaskActivity } from "./task-activity";
+import { pullScope, readRewardActivity, readTaskActivity } from "./task-activity";
 import {
   isLearningEventType,
   isLearningStepId,
@@ -337,6 +337,10 @@ export function createLearningRepository(
 
     async readTaskActivity(childId, learningDay, streamEpoch) {
       return db.transaction("readonly", (tx) => readTaskActivity(tx, childId, learningDay, streamEpoch));
+    },
+
+    async readRewards(childId, streamEpoch) {
+      return db.transaction("readonly", (tx) => readRewardActivity(tx, childId, streamEpoch));
     },
 
     async getLesson(lessonId: string, version: number): Promise<LessonSnapshot> {

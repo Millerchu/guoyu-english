@@ -61,6 +61,10 @@
 			"style": { "navigationBarTitleText": "自然拼读" }
 		},
 		{
+			"path": "pages/reward/index",
+			"style": { "navigationBarTitleText": "我的奖励" }
+		},
+		{
 			"path": "pages/calendar/index",
 			"style": {
 				"navigationBarTitleText": "学习日历"

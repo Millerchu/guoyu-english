@@ -93,6 +93,7 @@ function createLazyRepository(open: () => Promise<LocalDatabase>): ConnectedLear
     readTaskActivity(childId, learningDay, streamEpoch) {
       return ready().then((repository) => repository.readTaskActivity(childId, learningDay, streamEpoch));
     },
+    readRewards: (...args) => ready().then((repository) => repository.readRewards(...args)),
     holdBeforeRecovery: () => ready().then((repository) => repository.holdBeforeRecovery()),
     listReplayEntries: (...args) => ready().then((repository) => repository.listReplayEntries(...args)),
     resolveReplay: (...args) => ready().then((repository) => repository.resolveReplay(...args)),

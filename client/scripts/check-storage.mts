@@ -14,6 +14,7 @@ import {
   RetryAfterError,
   SyncRejectedError,
 } from "../src/api/errors.ts";
+import { fetchStreakSnapshot, newestStreak, parseStreakSnapshot } from "../src/api/rewards.ts";
 import { retryAfterDelayMs } from "../src/api/sync-transport.ts";
 import { encodeSyncPushRequest } from "../src/api/sync-json.ts";
 import { createSyncHttpTransport } from "../src/api/sync-transport.ts";
@@ -733,6 +734,76 @@ test("学习进度在 ACK 后保留，Pull 按儿童和代次确认星星与贴�
   } finally {
     await db.close();
   }
+});
+
+test("奖励页离线读取历史累计星，ACK 与重放 Pull 不重复计数，徽章投影按儿童和代次隔离", async () => {
+  const db = await openSqliteDatabase(createNodeSqliteExecutor());
+  try {
+    const repository = repositoryFor(db);
+    const { childId } = actionContext;
+    const epoch = "epoch-s25";
+    const day = "2026-10-31";
+    const scope = pullScope(epoch, childId);
+    const grantKey = `${childId}:${day}:SPEAK_STAR:sentence-cat`;
+    const action = { ...actionContext, eventId: fixtureId(251), stepId: "step-speak", targetId: "sentence-cat" } as const;
+    await repository.saveLearningAction(action);
+    await repository.ackOutbox(action.eventId, "ACCEPTED", {
+      streamEpoch: epoch, commitCursor: "2", grantOutcomes: [{ grantKey, delta: 1, status: "CONFIRMED" }],
+    });
+    assert.deepEqual(await repository.readRewards(childId, epoch),
+      { confirmedStars: 0, estimatedStars: 1, streak: null });
+
+    const streak = {
+      consecutiveDays: 3, asOfLearningDay: day, latestCompletedDay: day, awards: [{ milestone: 3, awardedDay: day }],
+    };
+    const page: SyncChange[] = [
+      { seq: 2, operation: "UPSERT", resource: `reward_summary:${childId}`,
+        value: { streamEpoch: epoch, settlementCursor: 2, confirmedStars: 1, grants: [{ grantKey, delta: 1 }] } },
+      { seq: 3, operation: "UPSERT", resource: `streak_summary:${childId}`, value: streak },
+    ];
+    await repository.savePullPage(page, "3", scope);
+    await repository.savePullPage(page, "3", scope);
+    const reward = await repository.readRewards(childId, epoch);
+    const nextDay = await repository.readTaskActivity(childId, "2026-11-01", epoch);
+    assert.deepEqual(reward, { confirmedStars: 1, estimatedStars: 0, streak: { ...streak, projectionCursor: "3" } });
+    assert.equal(nextDay.confirmedStars, reward.confirmedStars);
+    assert.equal(nextDay.estimatedStars, reward.estimatedStars);
+    assert.equal(nextDay.items.length, 0);
+    assert.deepEqual(await repository.readRewards(childId, "old-epoch"),
+      { confirmedStars: 0, estimatedStars: 0, streak: null });
+    assert.deepEqual(await repository.readRewards(2, epoch),
+      { confirmedStars: 0, estimatedStars: 0, streak: null });
+  } finally {
+    await db.close();
+  }
+});
+
+test("同一水位的新学习日可更新连续值，保留已有徽章且 GET 不注入额外星数", async () => {
+  const latestCompletedDay = "2026-12-01";
+  const awards = [{ milestone: 3, awardedDay: latestCompletedDay }];
+  const pulled = parseStreakSnapshot({
+    consecutiveDays: 3, asOfLearningDay: latestCompletedDay, latestCompletedDay, awards,
+  }, "10");
+  const data = {
+    childId: 7, streamEpoch: "epoch-s25", projectionCursor: "10", confirmedStars: 99,
+    consecutiveDays: 0, asOfLearningDay: "2026-12-03", latestCompletedDay, awards,
+  };
+  const fetchSummary = async (url: string, request: { method: string }): Promise<FetchResponse> => {
+    assert.equal(url, "/api/v1/rewards/summary?childId=7");
+    assert.equal(request.method, "GET");
+    return new Response(JSON.stringify({
+      requestId: "test-request", code: "OK", message: "ok", serverTime: "2026-12-03T01:00:00Z", data,
+    }));
+  };
+  const current = await fetchStreakSnapshot(7, "epoch-s25", { fetchImpl: fetchSummary });
+  assert.ok(pulled);
+  assert.deepEqual(current.awards, pulled.awards);
+  assert.equal(newestStreak(pulled, current)?.consecutiveDays, 0);
+  assert.equal(newestStreak(current, pulled)?.asOfLearningDay, "2026-12-03");
+  assert.equal("confirmedStars" in current, false);
+  assert.equal(parseStreakSnapshot({ ...data, awards: [...awards, ...awards] }, "10"), null);
+  await assert.rejects(fetchStreakSnapshot(7, "old-epoch", { fetchImpl: fetchSummary }),
+    (error) => error instanceof SyncRejectedError && error.reason === "BAD_RESPONSE");
 });
 
 test("同步忙时第二次调用不会重发", async () => {

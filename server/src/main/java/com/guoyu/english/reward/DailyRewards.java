@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.guoyu.english.reward.application.StreakRewards;
 import com.guoyu.english.sync.SyncMapper;
 
 /** 调用方已锁定家庭同步流，所有投影与原事件共用一个事务。 */
@@ -15,10 +16,12 @@ public class DailyRewards {
     private static final int ANIMALS_ACTIVITY_ITEMS = 5;
     private final SyncMapper mapper;
     private final ObjectMapper json;
+    private final StreakRewards streaks;
 
-    public DailyRewards(SyncMapper mapper, ObjectMapper json) {
+    public DailyRewards(SyncMapper mapper, ObjectMapper json, StreakRewards streaks) {
         this.mapper = mapper;
         this.json = json;
+        this.streaks = streaks;
     }
 
     public void apply(long child, LocalDate day, UUID id, String step, String target, boolean awardSpeakStar,
@@ -55,6 +58,7 @@ public class DailyRewards {
             mapper.sticker(child, day);
             log(child, "daily_checkin:" + child + ":" + day,
                     json.createObjectNode().put("learningDay", day.toString()).put("sticker", "CHECKIN_STICKER"));
+            streaks.recordCompletedDay(child);
         }
     }
 
