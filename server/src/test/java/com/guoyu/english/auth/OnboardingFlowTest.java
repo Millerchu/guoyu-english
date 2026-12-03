@@ -109,7 +109,8 @@ class OnboardingFlowTest {
         List<Map<String, Object>> versions = jdbcTemplate.queryForList(
                 "SELECT version, success FROM flyway_schema_history ORDER BY installed_rank");
         assertThat(versions).extracting(row -> row.get("version").toString())
-                .containsExactly("1", "2", "3", "4", "5", "5.1", "6", "6.1", "7", "7.1", "8");
+                .containsExactly("1", "2", "3", "4", "5", "5.1", "6", "6.1", "7", "7.1",
+                        "8", "9", "10", "11", "12");
         assertThat(versions).allMatch(row -> Boolean.TRUE.equals(row.get("success")));
 
         List<String> tables = jdbcTemplate.queryForList(

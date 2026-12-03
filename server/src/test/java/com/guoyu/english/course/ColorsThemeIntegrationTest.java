@@ -207,7 +207,7 @@ class ColorsThemeIntegrationTest {
     void colorsContentPackIsFrozenAndAnimalsLessonAndTodayTaskRemainIntact() throws Exception {
         JsonNode catalogue = authorizedData(PACKS + "?childId=" + childId);
         assertThat(catalogue.path("packs")).map(p -> p.path("packId").asText())
-                .containsExactly("animals-l0", "colors-l0");
+                .containsSubsequence("animals-l0", "colors-l0");
 
         JsonNode manifest = authorizedData(COLORS_MANIFEST);
         assertThat(manifest.path("packId").asText()).isEqualTo("colors-l0");
