@@ -57,6 +57,10 @@
 			"style": { "navigationBarTitleText": "点读绘本" }
 		},
 		{
+			"path": "pages/phonics/index",
+			"style": { "navigationBarTitleText": "自然拼读" }
+		},
+		{
 			"path": "pages/calendar/index",
 			"style": {
 				"navigationBarTitleText": "学习日历"

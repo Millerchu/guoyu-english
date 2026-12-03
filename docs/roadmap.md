@@ -54,7 +54,7 @@
 | S21 | 每日备份 | 已合并 | [#17](https://github.com/Millerchu/guoyu-english/pull/17) | Codex | 2026-12-03 |
 | S22 | 新代次恢复 | 已合并 | [#18](https://github.com/Millerchu/guoyu-english/pull/18) | Codex | 2026-12-03 |
 | S23 | 一本自制短绘本 | 已合并 | [#18](https://github.com/Millerchu/guoyu-english/pull/18) | Codex | 2026-12-03 |
-| S24 | 一组自然拼读 | 可开始 | | | |
+| S24 | 一组自然拼读 | 进行中 | | Codex | |
 | S25 | 奖励页和连续徽章 | 可开始 | | | |
 | S26 | 周报和月报 | 可开始 | | | |
 | S27 | 按主题扩充，一主题一个 PR | 可开始 | | | |
@@ -586,6 +586,8 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 验收标准：可播放、可作答。没有事件就没有星星。
 - 不要碰：动物课快照。
 - 风险：离线字母音可能不清楚，清单里标明是否已经听审。
+- 实施：Flyway `V9` 发布独立拼读练习。C /k/、D /d/、B /b/、F /f/、R /r/ 为词首音，T /t/ 使用 `cat` 的词尾音。六组均复用动物课已学词汇。答题和进度保存在本机。见[拼读接口](api/api-v1.md#s24-自然拼读)及[音频清单](../media-samples/phonics/animals/v1/MANIFEST.md)。
+- 本机验收（2026-12-03）：PostgreSQL 16 从 V8 升级至 V9 后，已发行的七天动物课任务哈希一致。390 × 844 Chromium 通过真实服务配对和下载，校验 16 个文件后切断 API 与媒体访问，重新进入练习仍可续答。六题完成并恢复网络后，星星仍为 0。Android 真机、家庭 NAS 和音频人工听审待验收。
 
 ## S25 奖励页与徽章
 

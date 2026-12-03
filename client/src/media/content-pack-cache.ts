@@ -14,6 +14,11 @@ export interface InstalledContentPack {
   readonly manifest: ContentPackManifest;
 }
 
+export interface InstalledPackMedia {
+  readonly urls: Readonly<Record<string, string>>;
+  release(): void;
+}
+
 export function supportsContentPackCache(): boolean {
   return typeof globalThis.caches !== "undefined" && typeof globalThis.fetch === "function"
     && typeof globalThis.crypto?.subtle?.digest === "function";
@@ -29,6 +34,33 @@ export async function listInstalledContentPacks(storage: CacheStorage): Promise<
   }));
   return packs.filter((pack): pack is InstalledContentPack => pack !== null)
     .sort((left, right) => right.manifest.version - left.manifest.version);
+}
+
+export async function openInstalledPackMedia(
+  manifest: ContentPackManifest, storage: CacheStorage | undefined = globalThis.caches,
+): Promise<InstalledPackMedia | null> {
+  if (!storage || typeof URL.createObjectURL !== "function") return null;
+  const packs = await listInstalledContentPacks(storage);
+  const installed = packs.find((pack) => JSON.stringify(pack.manifest) === JSON.stringify(manifest));
+  if (!installed) return null;
+  const assets = await Promise.all(manifest.assets.map(async ({ path }) => [
+    path, await storage.match(MEDIA_URL_PREFIX + path, { cacheName: installed.cacheName }),
+  ] as const));
+  if (assets.some(([, response]) => !response?.ok)) return null;
+
+  const urls: Record<string, string> = {};
+  const release = (): void => {
+    for (const url of Object.values(urls)) URL.revokeObjectURL(url);
+  };
+  try {
+    for (const [path, response] of assets) {
+      if (response) urls[path] = URL.createObjectURL(await response.blob());
+    }
+    return { urls, release };
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 async function checkSpace(installed: readonly InstalledContentPack[], manifest: ContentPackManifest): Promise<void> {

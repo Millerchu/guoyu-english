@@ -6,7 +6,7 @@ import { createContentPackApi, parseContentPackManifest, type ContentPackManifes
 import { ApiResponseError } from "../src/api/errors.ts";
 import { ANIMALS_LESSON_V1 } from "../src/learning/animals-lesson.ts";
 import { cachedFreePracticeMedia } from "../src/learning/free-practice.ts";
-import { installContentPack, listInstalledContentPacks } from "../src/media/content-pack-cache.ts";
+import { installContentPack, listInstalledContentPacks, openInstalledPackMedia } from "../src/media/content-pack-cache.ts";
 import { MEDIA_CACHE_NAME, releaseResolvedMediaUrls, resolveMediaUrl } from "../src/media/media-assets.ts";
 
 const AUDIO = "audio/animals/cat-v1.mp3";
@@ -259,4 +259,20 @@ test("自由复习要求同一已安装版本实际包含配对需要的全部�
   assert.equal((await cachedFreePracticeMedia(storage.asCacheStorage()))?.size, assets.length);
   storage.entries.get(pack.cacheName)?.delete("/media/" + assets[0]!.path);
   assert.equal(await cachedFreePracticeMedia(storage.asCacheStorage()), null);
+});
+
+test("独立练习只打开所请求的完整资源版本，离页可释放该次媒体地址", async (t) => {
+  const storage = setup(t);
+  await installVersion(storage, 1);
+  await installVersion(storage, 2);
+  const opened = await openInstalledPackMedia(manifest(1), storage.asCacheStorage());
+  assert.ok(opened);
+  assert.equal(await (await fetch(opened.urls[AUDIO]!)).text(), "cat-v1");
+  opened.release();
+  await assert.rejects(fetch(opened.urls[AUDIO]!));
+
+  const oldPack = (await listInstalledContentPacks(storage.asCacheStorage()))
+    .find((pack) => pack.manifest.version === 1)!;
+  storage.entries.get(oldPack.cacheName)?.delete("/media/" + IMAGE);
+  assert.equal(await openInstalledPackMedia(manifest(1), storage.asCacheStorage()), null);
 });

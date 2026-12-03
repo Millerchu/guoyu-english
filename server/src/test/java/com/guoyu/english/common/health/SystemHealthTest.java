@@ -88,7 +88,7 @@ class SystemHealthTest {
                     scripts.add(history.getString("script"));
                     assertThat(history.getBoolean("success")).isTrue();
                 }
-                assertThat(versions).containsExactly("1", "2", "3", "4", "5", "5.1", "6", "6.1", "7", "7.1", "8");
+                assertThat(versions).containsExactly("1", "2", "3", "4", "5", "5.1", "6", "6.1", "7", "7.1", "8", "9");
                 assertThat(scripts).containsExactly(
                         "V1__baseline.sql",
                         "V2__course_media.sql",
@@ -100,7 +100,8 @@ class SystemHealthTest {
                         "V6_1__question_attempt_and_free_practice.sql",
                         "V7__speech_record.sql",
                         "V7_1__recovery_receipts.sql",
-                        "V8__picture_book.sql");
+                        "V8__picture_book.sql",
+                        "V9__phonics.sql");
             }
             try (ResultSet tables = statement.executeQuery(
                     "SELECT table_name FROM information_schema.tables "
@@ -134,7 +135,8 @@ class SystemHealthTest {
                         "client_device",
                         "device_child_binding", "learning_event", "daily_step_progress", "star_ledger",
                         "daily_checkin", "badge_award", "sync_change_log", "daily_assignment",
-                        "content_pack", "content_pack_asset", "speech_record");
+                        "content_pack", "content_pack_asset", "speech_record",
+                        "phonics_pack", "phonics_item", "phonics_option");
             }
         }
     }

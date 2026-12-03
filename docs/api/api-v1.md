@@ -42,6 +42,19 @@
 
 参数无效或设备未绑定指定儿童返回 400 `INVALID_ARGUMENT`，设备令牌失效返回 401 `DEVICE_REVOKED`，指定版本不存在返回 409 `PACK_VERSION_EXPIRED`。H5 读取目录后领取与当天课节匹配的指定版本。失败时继续使用已安装资源，并在下次在线同步重新读取目录。
 
+## S24 自然拼读
+
+`GET /phonics/today?childId=` 返回当前发布的练习版本。`childId` 为必填正整数，设备令牌须绑定该儿童。参数无效或未绑定返回 400 `INVALID_ARGUMENT`，令牌无效或已撤销返回 401 `DEVICE_REVOKED`。接口可以在没有当天必做任务时调用。
+
+| `data` 字段 | 含义 |
+| --- | --- |
+| `packId`、`version` | 独立练习包，当前为 `phonics-001` 版本 1 |
+| `items` | 按练习顺序返回。每题含 `itemId`、`letter`、`phoneme`、`position`（`INITIAL` 词首或 `FINAL` 词尾）及字母音相对路径 `audio` |
+| `items[].options`、`items[].correctOptionId` | 每个选项含词条 `optionId`、英文 `word`、图片 `image` 及词音 `audio`。`correctOptionId` 指向本题唯一正确选项，供本机即时反馈 |
+| `assets` | 本版练习使用的字母音、图片及词音。沿用资源包的 `path`、`size`、`sha256`、`mime`，从同源 `/media/{path}` 读取 |
+
+H5 校验本版完整文件后可离线练习。S24 的作答与进度保存在本机，当前阶段无拼读作答接口或同步事件。练习不产生星星、课程步骤或每日打卡记录。
+
 ## 同步
 
 以下接口使用有效设备令牌。Push 逐条校验儿童绑定，Pull 校验指定儿童。应用先取得代次，再 Push 本设备绑定儿童的待处理事件，然后领取今日任务并 Pull 当前儿童的变更。
