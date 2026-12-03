@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original geometric illustration for colors-001 item 4. No third-party artwork. No word labels. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img">
+  <rect width="240" height="240" rx="36" fill="#ECFDF5"/>
+  <rect x="52" y="64" width="136" height="122" rx="58" fill="#16A34A"/>
+  <ellipse cx="94" cy="66" rx="32" ry="18" transform="rotate(-24 94 66)" fill="#22C55E"/>
+  <ellipse cx="148" cy="66" rx="30" ry="16" transform="rotate(24 148 66)" fill="#4ADE80"/>
+  <ellipse cx="88" cy="106" rx="13" ry="19" transform="rotate(-14 88 106)" fill="#86EFAC" opacity="0.65"/>
+  <circle cx="102" cy="124" r="6" fill="#052E16"/>
+  <circle cx="138" cy="124" r="6" fill="#052E16"/>
+  <circle cx="104" cy="122" r="2" fill="#FFFFFF"/>
+  <circle cx="140" cy="122" r="2" fill="#FFFFFF"/>
+  <path d="M108 144 Q120 155 132 144" fill="none" stroke="#052E16" stroke-width="4" stroke-linecap="round"/>
+</svg>

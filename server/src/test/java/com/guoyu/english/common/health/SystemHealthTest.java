@@ -89,7 +89,7 @@ class SystemHealthTest {
                     assertThat(history.getBoolean("success")).isTrue();
                 }
                 assertThat(versions).containsExactly(
-                        "1", "2", "3", "4", "5", "5.1", "6", "6.1", "7", "7.1", "8", "9", "10");
+                        "1", "2", "3", "4", "5", "5.1", "6", "6.1", "7", "7.1", "8", "9", "10", "11");
                 assertThat(scripts).containsExactly(
                         "V1__baseline.sql",
                         "V2__course_media.sql",
@@ -103,7 +103,8 @@ class SystemHealthTest {
                         "V7_1__recovery_receipts.sql",
                         "V8__picture_book.sql",
                         "V9__phonics.sql",
-                        "V10__streak_badges.sql");
+                        "V10__streak_badges.sql",
+                        "V11__colors_theme.sql");
             }
             try (ResultSet tables = statement.executeQuery(
                     "SELECT table_name FROM information_schema.tables "

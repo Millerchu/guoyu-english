@@ -84,7 +84,9 @@ class SyncLedgerTest {
         assertThat(epoch).isNotBlank();
         Instant time = LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1)
                 .atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
-        List<String> sentences = db.queryForList("select sentence_id from lesson_step_sentence where step_id='step-speak' order by sort_order", String.class);
+        List<String> sentences = db.queryForList(
+                "select sentence_id from lesson_step_sentence where lesson_id='animals-001' and lesson_version=1 and step_id='step-speak' order by sort_order",
+                String.class);
         PushEvent speak = event(child, time, "step-speak", sentences.get(0));
         CompletableFuture<JsonNode> parallel = CompletableFuture.supplyAsync(() -> {
             try {
@@ -179,7 +181,7 @@ class SyncLedgerTest {
         Instant now = todayDay.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
 
         List<String> sentences = db.queryForList(
-                "select sentence_id from lesson_step_sentence where step_id='step-read' order by sort_order",
+                "select sentence_id from lesson_step_sentence where lesson_id='animals-001' and lesson_version=1 and step_id='step-read' order by sort_order",
                 String.class);
         assertThat(sentences).hasSize(5);
 
@@ -317,7 +319,8 @@ class SyncLedgerTest {
         LocalDate day = LocalDate.parse(task.path("learningDay").asText());
         Instant time = day.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
         List<String> sentences = db.queryForList(
-                "select sentence_id from lesson_step_sentence where step_id='step-speak' order by sort_order", String.class);
+                "select sentence_id from lesson_step_sentence where lesson_id='animals-001' and lesson_version=1 and step_id='step-speak' order by sort_order",
+                String.class);
         assertThat(sentences).hasSize(5);
         String target = sentences.get(0);
         PushEvent skip = skipEvent(child, time, target, MicrophoneSkipReason.MIC_PERMISSION_DENIED);
