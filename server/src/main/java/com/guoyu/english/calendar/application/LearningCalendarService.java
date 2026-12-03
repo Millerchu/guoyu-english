@@ -61,7 +61,7 @@ public class LearningCalendarService {
             throw invalidArgument();
         }
         CalendarChildRow child = resolveAuthorizedChild(authorization, childId);
-        ZoneId childZone = resolveChildZone(child.getTimezoneId());
+        ZoneId childZone = ChildProfileRules.resolveStoredZone(child.getTimezoneId());
         YearMonth yearMonth = parseMonth(rawMonth, childZone);
         LocalDate monthStart = yearMonth.atDay(1);
         LocalDate monthEnd = yearMonth.atEndOfMonth();
@@ -121,17 +121,6 @@ public class LearningCalendarService {
             return YearMonth.parse(trimmed);
         } catch (DateTimeException exception) {
             throw invalidArgument();
-        }
-    }
-
-    private ZoneId resolveChildZone(String timezoneId) {
-        String candidate = (timezoneId == null || timezoneId.isBlank())
-                ? ChildProfileRules.DEFAULT_TIMEZONE
-                : timezoneId.trim();
-        try {
-            return ZoneId.of(candidate);
-        } catch (DateTimeException exception) {
-            return ZoneId.of(ChildProfileRules.DEFAULT_TIMEZONE);
         }
     }
 

@@ -55,6 +55,25 @@
 
 H5 校验本版完整文件后可离线练习。S24 的作答与进度保存在本机，当前阶段无拼读作答接口或同步事件。练习不产生星星、课程步骤或每日打卡记录。
 
+## S26 家长学习报告
+
+| 方法与路径 | 周期 |
+| --- | --- |
+| GET `/parent/reports/weekly?childId=&weekStart=` | `weekStart` 可省略。指定时采用 `YYYY-MM-DD`，日期须为周一。范围含周一至周日 |
+| GET `/parent/reports/monthly?childId=&month=` | `month` 可省略。指定时采用 `YYYY-MM`，范围为自然月 |
+
+两条接口均需有效家长令牌和同家庭儿童 ID，响应包含 `Cache-Control: no-store`。参数无效、会话缺失或过期、儿童不属于该家庭返回 400 `INVALID_ARGUMENT`，绑定设备的家长会话已撤销返回 401 `DEVICE_REVOKED`。缺省周期用服务端时间与儿童档案时区确定，默认时区为 `Asia/Shanghai`。报告保留已入账的 `learningDay`。
+
+| `data` 字段 | 口径 |
+| --- | --- |
+| `childId`、`timezoneId`、`periodStart`、`periodEnd` | 儿童和报告周期，两端日期均包含 |
+| `days`、`completedDayCount`、`completedCourseCount` | `days` 逐日返回 `{learningDay,completed}`。S17 `daily_checkin` 提供完成日，每个完成日对应一节已完成的每日课程 |
+| `firstReadBookCount` | 从 `book_first_completion` 按首读完成学习日计数。重复阅读另记 |
+| `currentFamiliarWordCount` | `lexeme_familiarity` 中当前熟悉的词汇数。回看历史报告时也标为当前值 |
+| `consecutiveDays`、`streakAsOfDay` | 复用 S25 连续天数，取报告末日与儿童当前学习日中较早者作为基准 |
+| `speakSkips` | `skippedCount`、`pendingSupplementCount`、`microphonePermissionDeniedCount`、`microphoneUnavailableCount`。同儿童同日同一句合并多设备记录，按最新跳过原因分类。完成补录仍保留跳过记录，待补录减少 |
+| `activeDurationSec` | 当前为 `null`，表示暂无权威会话时长。录音长度和事件时间差不计入有效学习时长 |
+
 ## S25 奖励页与连续徽章
 
 `GET /rewards/summary?childId=` 返回奖励摘要，响应使用 `Cache-Control: no-store`。设备令牌须绑定该儿童。`childId` 无效或未绑定返回 400 `INVALID_ARGUMENT`，令牌无效或已撤销返回 401 `DEVICE_REVOKED`。

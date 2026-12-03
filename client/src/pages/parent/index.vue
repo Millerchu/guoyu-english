@@ -127,6 +127,12 @@
 
           <view class="parent-inline-actions">
             <PrimaryCandyButton
+              label="查看学习报告"
+              variant="soft"
+              test-id="parent-open-reports"
+              @click="openReports(activeChild.childId)"
+            />
+            <PrimaryCandyButton
               label="查看学习日历"
               variant="soft"
               test-id="parent-open-calendar"
@@ -341,6 +347,10 @@ function openPairPage(): void {
 
 function openCalendar(childId: number): void {
   uni.navigateTo({ url: `/pages/calendar/index?childId=${childId}` });
+}
+
+function openReports(childId: number): void {
+  uni.navigateTo({ url: `/pages/parent/reports?childId=${childId}` });
 }
 
 function isCurrentDevice(deviceId: string): boolean {
