@@ -44,6 +44,7 @@
       <view v-if="connection.paired" class="home-actions">
         <PrimaryCandyButton label="点读绘本" variant="soft" test-id="home-book" @click="openBook" />
         <PrimaryCandyButton label="自然拼读" variant="soft" test-id="home-phonics" @click="openPhonics" />
+        <PrimaryCandyButton label="我的奖励" variant="soft" test-id="home-rewards-entry" @click="openRewards" />
         <PrimaryCandyButton
           v-if="freePracticeAvailable && (!store.progress || store.progress.allRequiredCompleted)"
           label="自由复习"
@@ -278,6 +279,10 @@ function openBook(): void {
 
 function openPhonics(): void {
   uni.navigateTo({ url: "/pages/phonics/index" });
+}
+
+function openRewards(): void {
+  uni.navigateTo({ url: "/pages/reward/index" });
 }
 
 function syncHome(): void {

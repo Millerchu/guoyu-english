@@ -17,7 +17,7 @@ S01 已落地可编译的骨架：Maven Wrapper、统一响应、`GET /api/v1/sy
 | ArtifactId | `guoyu-english-server` |
 | ORM | MyBatis-Plus 3.5.18。不引入 Spring Data JPA |
 | 数据库 | PostgreSQL 16+。集成测试镜像 `postgres:16` |
-| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V9__phonics.sql` |
+| 迁移 | Flyway，脚本放 `src/main/resources/db/migration`，当前迁移至 `V10__streak_badges.sql` |
 
 ## 模块划分
 
@@ -60,6 +60,7 @@ com.guoyu.english
 | GET | `/api/v1/content/packs?childId=&cursor=` | 有效设备令牌且绑定该儿童。列出资源包与适用课程版本 |
 | GET | `/api/v1/content/packs/{packId}/manifest?version=` | 有效设备令牌。返回指定版本的冻结清单 |
 | GET | `/api/v1/phonics/today?childId=` | 有效设备令牌且绑定该儿童。领取六道自然拼读题与媒体清单，供本机作答 |
+| GET | `/api/v1/rewards/summary?childId=` | 有效设备令牌且绑定该儿童。查询确认星总数、连续天数和已获得徽章 |
 | GET | `/api/v1/lessons/{lessonId}?version=` | 已发布课程。`animals-001` 的 `version=1` 返回主题、五个词、五个句子和听、说、认、读四步。未知课或未知版本为 400 `INVALID_ARGUMENT`。本接口仍不校验设备令牌 |
 | POST | `/api/v1/parent/bootstrap` | 正文是引导码和新 PIN，请求头带 `Idempotency-Key`。成功后创建唯一家庭并返回 15 分钟 `parentToken` |
 | POST | `/api/v1/parent/children` | 家长会话。昵称、`ageBand`（`AGE_5` / `AGE_6` / `AGE_7`）、每日分钟数、IANA 时区。建档同事务发行七天任务，相同幂等键和载荷返回原儿童 |
@@ -131,7 +132,6 @@ Flyway 按版本执行同步账本、任务发行和资源包发布迁移。V6 �
 | GET | `/books/{id}/pages` | 页码、分词、音频映射 |
 | POST | `/books/{bookId}/progress` | 提交阅读进度 |
 | POST | `/games/{gameId}/submit` | 提交小游戏结果 |
-| GET | `/rewards/summary` | 星星余额、徽章 |
 | GET | `/learning/calendar/{date}` | 指定日期明细 |
 | GET | `/parent/reports/weekly` | 周报 |
 | GET | `/parent/reports/monthly?month=YYYY-MM` | 月报 |
@@ -167,6 +167,8 @@ Flyway 按版本执行同步账本、任务发行和资源包发布迁移。V6 �
 ## 关键表清单
 
 `child_profile`、`client_device`、`course_theme`、`lesson`、`lesson_step`、`lexeme`、`media_asset`、`picture_book`、`picture_book_page`、`learning_event`、`daily_checkin`、`star_ledger`、`word_mastery`、`reading_progress`、`content_pack`、`content_pack_asset`、`sync_change_log`、`device_sync_cursor`、`speech_record`。
+
+`streak_badge_award` 从 `daily_checkin` 派生，按儿童与 3、7、14、30 天里程碑唯一。正常 Push 和恢复重放写入新完成日时，同一事件事务结算徽章并写入 `streak_summary` Pull 投影。V10 对存量完成日补算。徽章从达到日期起展示，写入后永久保留。
 
 约定：
 

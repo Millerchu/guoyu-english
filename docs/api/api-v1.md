@@ -55,6 +55,20 @@
 
 H5 校验本版完整文件后可离线练习。S24 的作答与进度保存在本机，当前阶段无拼读作答接口或同步事件。练习不产生星星、课程步骤或每日打卡记录。
 
+## S25 奖励页与连续徽章
+
+`GET /rewards/summary?childId=` 返回奖励摘要，响应使用 `Cache-Control: no-store`。设备令牌须绑定该儿童。`childId` 无效或未绑定返回 400 `INVALID_ARGUMENT`，令牌无效或已撤销返回 401 `DEVICE_REVOKED`。
+
+| `data` 字段 | 含义 |
+| --- | --- |
+| `childId`、`streamEpoch`、`projectionCursor` | 儿童、同步代次、读取时该儿童最后已提交的变更序号。序号用字符串表示，读取摘要不会推进设备 Pull 游标 |
+| `confirmedStars` | 星星账本的累计已确认总数。应用按 `reward_summary` 的确认范围合并本机预估 |
+| `consecutiveDays`、`asOfLearningDay` | 以儿童档案时区的服务器当日为基准。今天已打卡时从今天计算，今天仍可补齐时从昨天计算，两个日期均未打卡则为 0 |
+| `latestCompletedDay` | 截至 `asOfLearningDay` 最近一次已打卡日期，无记录时为 `null` |
+| `awards` | 按里程碑升序返回截至 `asOfLearningDay` 已获得的 `{milestone, awardedDay}`。`milestone` 为 3、7、14 或 30，`awardedDay` 是首次结算时达标那段连续记录中的第 N 个学习日 |
+
+连续日期取自与 S17 日历相同的 `daily_checkin`。升级时按已有打卡补发。离线补传填平断档时重新计算相连日期，可补发多个里程碑。每个儿童每个里程碑只发一次，断档后保留已获得的徽章。查阅和获得徽章不产生星星。
+
 ## 同步
 
 以下接口使用有效设备令牌。Push 逐条校验儿童绑定，Pull 校验指定儿童。应用先取得代次，再 Push 本设备绑定儿童的待处理事件，然后领取今日任务并 Pull 当前儿童的变更。
@@ -80,6 +94,7 @@ Pull 条目包含递增 `seq`、`resource`、`operation`（`UPSERT` 或 `DELETE`
 | `daily_step_progress:{childId}:{learningDay}:{stepId}` | `learningDay`、`stepId`、`completed`，回显已完成的步骤 |
 | `daily_speak_skip:{childId}:{learningDay}:{sentenceId}` | `eventId`、`learningDay`、`targetId`、`reason`，回显跳过的句子。同一句存在 `SPEAK_STAR` 时回显已跟读 |
 | `daily_checkin:{childId}:{learningDay}` | `learningDay`、`sticker: "CHECKIN_STICKER"`，回显当日贴纸 |
+| `streak_summary:{childId}` | `consecutiveDays`、`asOfLearningDay`、`latestCompletedDay`、`awards`。子投影随迁移补发或新打卡写入，离线可显示最近确认结果 |
 | `free_practice:{eventId}` | `context: "FREE"`、`lessonId`、`occurredAt`，记录已完成的自由复习 |
 | `book_progress:{bookId}:{bookVersion}` | `bookId`、`bookVersion`、有效 `itemIds`、整本 `completed`、`rereadCount` |
 | `speech_record:{recordingId}` | 仅含 `recordingId`。`UPSERT` 表示已发布私有录音，`DELETE` 表示该 ID 已永久删除 |

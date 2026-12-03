@@ -38,8 +38,10 @@ import com.guoyu.english.learning.infrastructure.AssignmentIssuanceState;
 import com.guoyu.english.learning.infrastructure.DailyAssignmentMapper;
 import com.guoyu.english.learning.infrastructure.DailyAssignmentRow;
 import com.guoyu.english.reward.DailyRewards;
+import com.guoyu.english.reward.application.StreakRewards;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /** 验证 S12 读一句与课程小游戏的事件白名单、哈希防重、奖励键和任务快照兼容规则。 */
 class S12SyncRulesTest {
@@ -114,7 +116,7 @@ class S12SyncRulesTest {
                     }
                 });
 
-        DailyRewards rewards = new DailyRewards(mapper, JSON);
+        DailyRewards rewards = new DailyRewards(mapper, JSON, mock(StreakRewards.class));
         TimeSource clock = () -> now;
         SyncService service = new SyncService(mapper, rewards, clock, JSON, null,
                 new com.guoyu.english.recovery.RecoveryProofs(new com.guoyu.english.recovery.RecoveryControl("")));
