@@ -54,7 +54,7 @@
 
 ## 验证与交付
 
-- 类型检查用 `npm run type-check`，H5 构建用 `npm run build:h5`，未实现仓储的失败语义用 `npm run check:repository`，本地事务和 outbox 用 `npm run check:storage`。没有 `dev:app` 脚本；Android 打包和真机不要写成已经通过。
+- 类型检查用 `npm run type-check`，H5 构建用 `npm run build:h5`，未实现仓储的失败语义用 `npm run check:repository`，本地事务和 outbox 用 `npm run check:storage`。App 资源编译用 `npm run build:app`，Android 桥回归用 `npm run check:s28`。交付分别记录资源编译、APK 和设备运行结果。
 - 同步改动覆盖重复 ACK、部分失败、Pull 中断、切换儿童、设备撤销、包校验失败以及旧包保留。
 - 双端修改分别核对 Android 与 H5；有界面改动检查实际受影响尺寸和状态，必要时保留截图，不用模拟结果冒充真机。
 - 离线场景验证：NAS 不可达时完成学习、应用重启后记录仍在、恢复网络后上传并回显正确且不重复发奖。

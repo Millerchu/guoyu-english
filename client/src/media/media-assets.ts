@@ -1,5 +1,8 @@
 import { devicePlatform, nativeServerOrigin } from "../api/device-learning";
 import { listInstalledContentPacks, MEDIA_URL_PREFIX, type InstalledContentPack } from "./content-pack-cache";
+// #ifdef APP-PLUS
+import { androidContentPackCache } from "./android-content-pack";
+// #endif
 
 export const MEDIA_CACHE_NAME = "guoyu-media-v1";
 export { MEDIA_URL_PREFIX };
@@ -104,20 +107,38 @@ async function resolveFromCache(
 }
 
 export async function resolveMediaUrl(storageKey: string): Promise<string> {
+  // #ifdef APP-PLUS
+  if (typeof plus !== "undefined") {
+    const cache = androidContentPackCache();
+    return await cache?.resolve(storageKey).catch(() => null) ?? buildMediaRequestUrl(storageKey);
+  }
+  // #endif
+  // #ifndef APP-PLUS
   const storage = getCacheStorage();
   const packs = storage ? await listInstalledContentPacks(storage).catch(() => []) : [];
   return resolveFromCache(storageKey, storage, packs);
+  // #endif
+  return buildMediaRequestUrl(storageKey);
 }
 
 export async function preloadResolvedMediaUrls(
   storageKeys: readonly string[],
 ): Promise<Readonly<Record<string, string>>> {
+  // #ifdef APP-PLUS
+  if (typeof plus !== "undefined") {
+    const local = await Promise.all(storageKeys.map(async (key) => [key, await resolveMediaUrl(key)] as const));
+    return Object.fromEntries(local);
+  }
+  // #endif
+  // #ifndef APP-PLUS
   const storage = getCacheStorage();
   const packs = storage ? await listInstalledContentPacks(storage).catch(() => []) : [];
   const entries = await Promise.all(
     storageKeys.map(async (key) => [key, await resolveFromCache(key, storage, packs)] as const),
   );
   return Object.fromEntries(entries);
+  // #endif
+  return Object.fromEntries(storageKeys.map((key) => [key, buildMediaRequestUrl(key)]));
 }
 
 export function releaseResolvedMediaUrls(): void {

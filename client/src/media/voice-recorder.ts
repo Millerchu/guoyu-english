@@ -1,3 +1,7 @@
+// #ifdef APP-PLUS
+import { createAndroidVoiceRecorder, readAndroidRecordingHost } from "./android-voice-recorder";
+// #endif
+
 export const MAX_RECORDING_MS = 30_000;
 export const MAX_RECORDING_SECONDS = 30;
 
@@ -51,13 +55,6 @@ export interface BrowserRecordingHost {
     };
   };
   readonly MediaRecorder?: typeof MediaRecorder;
-}
-
-interface UniRecorderManagerLike {
-  start(options: { duration: number; format?: string }): void;
-  stop(): void;
-  onStop(cb: (res: { tempFilePath: string; duration?: number }) => void): void;
-  onError(cb: (res: { errMsg?: string }) => void): void;
 }
 
 export function failureForCode(code: RecordingFailureCode): RecordingFailure {
@@ -141,12 +138,15 @@ export function createVoiceRecorder(host?: BrowserRecordingHost): VoiceRecorder 
   if (host) {
     return createBrowserVoiceRecorder(host);
   }
-  // #ifndef H5
-  if (typeof uni !== "undefined" && typeof uni.getRecorderManager === "function") {
-    return createUniVoiceRecorder(() => uni.getRecorderManager());
-  }
+  // #ifdef APP-PLUS
+  if (typeof plus !== "undefined") return createAndroidVoiceRecorder(readAndroidRecordingHost());
   // #endif
+  // #ifndef APP-PLUS
   return createBrowserVoiceRecorder(globalThis as unknown as BrowserRecordingHost);
+  // #endif
+  // #ifdef APP-PLUS
+  return createAndroidVoiceRecorder(null);
+  // #endif
 }
 
 function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
@@ -344,84 +344,6 @@ function createBrowserVoiceRecorder(host: BrowserRecordingHost): VoiceRecorder {
         }
       }
       ownedUrls.clear();
-    },
-  };
-}
-
-function createUniVoiceRecorder(factory: () => UniRecorderManagerLike): VoiceRecorder {
-  let manager: UniRecorderManagerLike | null = null;
-  let tickTimer: ReturnType<typeof setInterval> | null = null;
-  let startedAt = 0;
-  let cancelled = false;
-
-  function clearTick(): void {
-    if (tickTimer !== null) {
-      clearInterval(tickTimer);
-      tickTimer = null;
-    }
-  }
-
-  return {
-    checkCapability(): RecordingCapability {
-      return { supported: true };
-    },
-    async start(callbacks: RecordingCallbacks): Promise<void> {
-      cancelled = false;
-      clearTick();
-      manager = factory();
-      startedAt = Date.now();
-      manager.onStop((res) => {
-        clearTick();
-        if (cancelled) {
-          return;
-        }
-        const durationMs = Math.min(MAX_RECORDING_MS, res.duration ?? Math.max(0, Date.now() - startedAt));
-        callbacks.onComplete?.({
-          url: res.tempFilePath,
-          durationMs,
-          mimeType: "audio/mpeg",
-        });
-      });
-      manager.onError((res) => {
-        clearTick();
-        if (cancelled) {
-          return;
-        }
-        const msg = (res.errMsg ?? "").toLowerCase();
-        if (msg.includes("auth") || msg.includes("deny") || msg.includes("permission")) {
-          callbacks.onError?.(failureForCode("PERMISSION_DENIED"));
-        } else {
-          callbacks.onError?.(failureForCode("RECORDING_ERROR"));
-        }
-      });
-      manager.start({ duration: MAX_RECORDING_MS, format: "mp3" });
-      callbacks.onTick?.(0);
-      tickTimer = setInterval(() => {
-        callbacks.onTick?.(Math.min(MAX_RECORDING_MS, Date.now() - startedAt));
-      }, 100);
-    },
-    stop(): void {
-      clearTick();
-      manager?.stop();
-    },
-    cancel(): void {
-      cancelled = true;
-      clearTick();
-      try {
-        manager?.stop();
-      } catch {
-        // 忽略停止异常。
-      }
-    },
-    dispose(): void {
-      cancelled = true;
-      clearTick();
-      try {
-        manager?.stop();
-      } catch {
-        // 忽略停止异常。
-      }
-      manager = null;
     },
   };
 }

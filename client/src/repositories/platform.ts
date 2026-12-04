@@ -7,6 +7,7 @@ import { openSqliteDatabase } from "./sqlite-database";
 import type { ConnectedLearningRepository, EventSettlement, LearningAction, LessonSnapshot, OutboxAckResult, OutboxEntry, SyncChange } from "./types";
 
 export interface PlatformHost {
+  readonly target?: "android" | "h5";
   readonly indexedDB?: IDBFactory;
   readonly plus?: {
     readonly sqlite?: PlusSqliteBridge;
@@ -20,24 +21,23 @@ export type PlatformKind = "android-sqlite" | "indexeddb";
  * 不能在 Android 上悄悄退回 IndexedDB。
  */
 export function detectPlatformKind(host: PlatformHost): PlatformKind {
-  if (isPlusSqlite(host.plus?.sqlite)) {
+  if (host.target !== "h5" && isPlusSqlite(host.plus?.sqlite)) {
     return "android-sqlite";
   }
-  if (host.indexedDB) {
+  if (host.target !== "android" && host.indexedDB) {
     return "indexeddb";
   }
   throw new StorageUnavailableError();
 }
 
 export function readGlobalPlatformHost(): PlatformHost {
-  const sqlite = readPlusSqlite(globalThis);
-  if (typeof indexedDB === "undefined") {
-    return sqlite ? { plus: { sqlite } } : {};
-  }
-  if (!sqlite) {
-    return { indexedDB };
-  }
-  return { indexedDB, plus: { sqlite } };
+  // #ifdef APP-PLUS
+  const sqlite = typeof plus === "undefined" ? undefined : plus.sqlite;
+  return { target: "android", plus: isPlusSqlite(sqlite) ? { sqlite } : undefined };
+  // #endif
+  // #ifndef APP-PLUS
+  return { target: "h5", indexedDB: globalThis.indexedDB };
+  // #endif
 }
 
 export async function openPlatformDatabase(host: PlatformHost = readGlobalPlatformHost()): Promise<LocalDatabase> {
@@ -102,18 +102,6 @@ function createLazyRepository(open: () => Promise<LocalDatabase>): ConnectedLear
       return ready().then((repository) => repository.readPullCursor(scope));
     },
   };
-}
-
-function readPlusSqlite(host: object): PlusSqliteBridge | undefined {
-  if (!("plus" in host)) {
-    return undefined;
-  }
-  const holder = host as { plus?: { sqlite?: unknown } };
-  const sqlite = holder.plus?.sqlite;
-  if (!isPlusSqlite(sqlite)) {
-    return undefined;
-  }
-  return sqlite;
 }
 
 function isPlusSqlite(value: unknown): value is PlusSqliteBridge {

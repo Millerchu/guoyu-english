@@ -55,6 +55,10 @@ export function nativeServerOrigin(platform: DevicePlatform): string {
   return platform === "ANDROID" ? (import.meta.env?.VITE_GUOYU_SERVER_ORIGIN ?? "").replace(/\/$/, "") : "";
 }
 
+export function isNativeServerOrigin(value: string): boolean {
+  return /^https:\/\/(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::[0-9]{1,5})?$/i.test(value);
+}
+
 const nativeRequest: FetchLike = (url, init) => new Promise((resolve, reject) => {
   uni.request({
     url,
@@ -80,7 +84,7 @@ const nativeRequest: FetchLike = (url, init) => new Promise((resolve, reject) =>
 
 export function platformApiOptions(platform: DevicePlatform, deviceToken?: string): SyncHttpTransportOptions {
   const baseUrl = nativeServerOrigin(platform);
-  if (platform === "ANDROID" && !/^https:\/\/[^/?#]+$/i.test(baseUrl)) {
+  if (platform === "ANDROID" && !isNativeServerOrigin(baseUrl)) {
     throw new Error("请家长确认此安装包已配置可信的家庭服务地址");
   }
   return { baseUrl, deviceToken, fetchImpl: platform === "ANDROID" ? nativeRequest : undefined };

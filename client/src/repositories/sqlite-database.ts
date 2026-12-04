@@ -65,44 +65,44 @@ export const SQLITE_SCHEMA: readonly string[] = [
 ];
 
 export async function openSqliteDatabase(executor: SqlExecutor): Promise<LocalDatabase & WriteFaultInjection> {
-  for (const statement of SQLITE_SCHEMA) {
-    await executor.exec(statement);
-  }
-  await executor.transaction(async () => {
-    const progressColumns = await executor.query("PRAGMA table_info(progress)");
-    if (!progressColumns.some((column) => column.name === "event_type")) {
-      await executor.exec("ALTER TABLE progress ADD COLUMN event_type TEXT");
-    }
-    for (const table of ["outbox", "ack_journal"]) {
-      const columns = await executor.query(`PRAGMA table_info(${table})`);
-      if (table === "ack_journal" && !columns.some((column) => column.name === "settlement_json")) {
-        await executor.exec("ALTER TABLE ack_journal ADD COLUMN settlement_json TEXT");
-      }
-      if (!columns.some((column) => column.name === "child_id")) {
-        await executor.exec(`ALTER TABLE ${table} ADD COLUMN child_id INTEGER`);
-      }
-      if (!columns.some((column) => column.name === "occurred_at")) {
-        await executor.exec(`ALTER TABLE ${table} ADD COLUMN occurred_at TEXT`);
-      }
-      if (!columns.some((column) => column.name === "context")) {
-        await executor.exec(`ALTER TABLE ${table} ADD COLUMN context TEXT`);
-      }
-      if (!columns.some((column) => column.name === "reason")) {
-        await executor.exec(`ALTER TABLE ${table} ADD COLUMN reason TEXT`);
-      }
-      if (!columns.some((column) => column.name === "book_json")) {
-        await executor.exec(`ALTER TABLE ${table} ADD COLUMN book_json TEXT`);
-      }
-      if (!columns.some((column) => column.name === "answer_json")) {
-        await executor.exec(`ALTER TABLE ${table} ADD COLUMN answer_json TEXT`);
-      }
-    }
-  });
   const database = new SqliteLocalDatabase(executor);
   try {
+    for (const statement of SQLITE_SCHEMA) {
+      await executor.exec(statement);
+    }
+    await executor.transaction(async () => {
+      const progressColumns = await executor.query("PRAGMA table_info(progress)");
+      if (!progressColumns.some((column) => column.name === "event_type")) {
+        await executor.exec("ALTER TABLE progress ADD COLUMN event_type TEXT");
+      }
+      for (const table of ["outbox", "ack_journal"]) {
+        const columns = await executor.query(`PRAGMA table_info(${table})`);
+        if (table === "ack_journal" && !columns.some((column) => column.name === "settlement_json")) {
+          await executor.exec("ALTER TABLE ack_journal ADD COLUMN settlement_json TEXT");
+        }
+        if (!columns.some((column) => column.name === "child_id")) {
+          await executor.exec(`ALTER TABLE ${table} ADD COLUMN child_id INTEGER`);
+        }
+        if (!columns.some((column) => column.name === "occurred_at")) {
+          await executor.exec(`ALTER TABLE ${table} ADD COLUMN occurred_at TEXT`);
+        }
+        if (!columns.some((column) => column.name === "context")) {
+          await executor.exec(`ALTER TABLE ${table} ADD COLUMN context TEXT`);
+        }
+        if (!columns.some((column) => column.name === "reason")) {
+          await executor.exec(`ALTER TABLE ${table} ADD COLUMN reason TEXT`);
+        }
+        if (!columns.some((column) => column.name === "book_json")) {
+          await executor.exec(`ALTER TABLE ${table} ADD COLUMN book_json TEXT`);
+        }
+        if (!columns.some((column) => column.name === "answer_json")) {
+          await executor.exec(`ALTER TABLE ${table} ADD COLUMN answer_json TEXT`);
+        }
+      }
+    });
     await seedContractLessons(database);
   } catch (error) {
-    await database.close();
+    await database.close().catch(() => {});
     throw error;
   }
   return database;
@@ -142,7 +142,7 @@ class SqliteLocalDatabase implements LocalDatabase, WriteFaultInjection {
       return Promise.resolve();
     }
     this.closed = true;
-    return this.executor.close();
+    return this.tail.then(() => this.executor.close());
   }
 
   private takeFault(mode: LocalTransactionMode): number | null {

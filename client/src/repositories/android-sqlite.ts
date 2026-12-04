@@ -59,6 +59,7 @@ export interface PlusSqliteCloseOptions {
 
 export interface PlusSqliteBridge {
   openDatabase(options: PlusSqliteOpenOptions): void;
+  isOpenDatabase?(options: { name: string; path: string }): boolean;
   executeSql(options: PlusSqliteExecuteOptions): void;
   selectSql(options: PlusSqliteSelectOptions): void;
   transaction(options: PlusSqliteTransactionOptions): void;
@@ -71,15 +72,19 @@ export function createAndroidSqliteExecutor(
   databasePath: string = ANDROID_SQLITE_DATABASE_PATH,
 ): SqlExecutor {
   let opening: Promise<void> | null = null;
+  let closing: Promise<void> | null = null;
   let closed = false;
-  let depth = 0;
+  let unusable = false;
+  let transactionTail: Promise<void> = Promise.resolve();
 
   const ensureOpen = (): Promise<void> => {
-    if (closed) {
-      return Promise.reject(new Error("Android SQLite 已关闭"));
+    if (closed || unusable) {
+      return Promise.reject(new Error("Android SQLite 当前不可用"));
     }
     if (!opening) {
-      opening = callOpen(bridge, databaseName, databasePath).catch((error: unknown) => {
+      const reset = bridge.isOpenDatabase?.({ name: databaseName, path: databasePath })
+        ? callClose(bridge, databaseName) : Promise.resolve();
+      opening = reset.then(() => callOpen(bridge, databaseName, databasePath)).catch((error: unknown) => {
         opening = null;
         throw error;
       });
@@ -101,37 +106,42 @@ export function createAndroidSqliteExecutor(
       const rows = await callSelect(bridge, databaseName, bindSql(sql, params));
       return rows.map((row) => toSqlRow(row));
     },
-    async transaction<T>(work: () => Promise<T>): Promise<T> {
-      await ensureOpen();
-      if (depth > 0) {
-        return work();
-      }
-      depth += 1;
-      await callTransaction(bridge, databaseName, "begin");
-      try {
-        const result = await work();
-        await callTransaction(bridge, databaseName, "commit");
-        return result;
-      } catch (error) {
+    transaction<T>(work: () => Promise<T>): Promise<T> {
+      if (closing || closed) return Promise.reject(new Error("Android SQLite 已关闭"));
+      const result = transactionTail.then(async () => {
+        await ensureOpen();
+        await callTransaction(bridge, databaseName, "begin");
         try {
-          await callTransaction(bridge, databaseName, "rollback");
-        } catch {
-          // 回滚失败时仍抛出原来的错误，避免把事务说成已提交。
+          const value = await work();
+          await callTransaction(bridge, databaseName, "commit");
+          return value;
+        } catch (error) {
+          try {
+            await callTransaction(bridge, databaseName, "rollback");
+          } catch {
+            // 事务边界未知。后续使用前要关闭旧连接，再打开同一个库。
+            try {
+              await callClose(bridge, databaseName);
+              opening = null;
+            } catch {
+              unusable = true;
+            }
+          }
+          throw error;
         }
-        throw error;
-      } finally {
-        depth -= 1;
-      }
+      });
+      transactionTail = result.then(() => undefined, () => undefined);
+      return result;
     },
-    async close(): Promise<void> {
-      if (closed) {
-        return;
+    close(): Promise<void> {
+      if (!closing) {
+        closing = transactionTail.then(async () => {
+          await opening;
+          if (opening) await callClose(bridge, databaseName);
+          closed = true;
+        });
       }
-      closed = true;
-      if (!opening) {
-        return;
-      }
-      await callClose(bridge, databaseName);
+      return closing;
     },
   };
 }
@@ -219,6 +229,6 @@ function callClose(bridge: PlusSqliteBridge, name: string): Promise<void> {
 }
 
 function plusFailure(error: PlusSqliteError): Error {
-  const message = typeof error.message === "string" && error.message.length > 0 ? error.message : "Android SQLite 失败";
-  return new Error(message);
+  const code = typeof error?.code === "number" ? error.code : undefined;
+  return new Error(code === undefined ? "Android SQLite 失败" : `Android SQLite 失败（${code}）`);
 }

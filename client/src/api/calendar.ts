@@ -1,6 +1,7 @@
 import { createApiRequest, type SyncHttpTransportOptions } from "./sync-transport";
 import { SyncRejectedError } from "./errors";
 import { isRecord } from "../repositories/record-parse";
+import { encodeQuery } from "./query";
 
 export interface LearningCalendarDay {
   readonly learningDay: string;
@@ -160,11 +161,11 @@ export function createLearningCalendarApi(options: SyncHttpTransportOptions) {
       if (!Number.isSafeInteger(childId) || childId < 1 || !isValidCalendarMonth(month)) {
         throw new SyncRejectedError("INVALID_ARGUMENT");
       }
-      const params = new URLSearchParams({
+      const params = encodeQuery({
         childId: String(childId),
         month,
       });
-      const data = await request("GET", `/api/v1/learning/calendar?${params.toString()}`);
+      const data = await request("GET", `/api/v1/learning/calendar?${params}`);
       const parsed = parseLearningCalendarMonth(data);
       if (!parsed || parsed.childId !== childId || parsed.month !== month) {
         throw new SyncRejectedError("BAD_RESPONSE");

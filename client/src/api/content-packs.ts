@@ -1,6 +1,7 @@
 import { isRecord } from "../repositories/record-parse";
 import { SyncRejectedError } from "./errors";
 import { createApiRequest, type SyncHttpTransportOptions } from "./sync-transport";
+import { encodeQuery } from "./query";
 
 const PACKS_ENDPOINT = "/api/v1/content/packs";
 const PACK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -92,9 +93,9 @@ export function createContentPackApi(options: SyncHttpTransportOptions) {
       childId: number, lessonId: string, lessonVersion: number, appVersion: string,
     ): Promise<ContentPackVersion | null> {
       const seenCursors = new Set<string>();
-      const query = new URLSearchParams({ childId: String(childId) });
+      const query: Record<string, string> = { childId: String(childId) };
       while (true) {
-        const result = await request("GET", PACKS_ENDPOINT + "?" + query.toString());
+        const result = await request("GET", PACKS_ENDPOINT + "?" + encodeQuery(query));
         if (!isRecord(result) || !Array.isArray(result.packs)) throw new SyncRejectedError("BAD_RESPONSE");
         for (const item of result.packs) {
           const pack = parseVersion(item);
@@ -108,7 +109,7 @@ export function createContentPackApi(options: SyncHttpTransportOptions) {
           throw new SyncRejectedError("BAD_RESPONSE");
         }
         seenCursors.add(cursor);
-        query.set("cursor", cursor);
+        query.cursor = cursor;
       }
     },
     async manifest(pack: ContentPackVersion): Promise<ContentPackManifest> {
