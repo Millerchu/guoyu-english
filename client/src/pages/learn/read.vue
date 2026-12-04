@@ -371,6 +371,12 @@ function selectIndex(index: number): void {
     isRecording.value = false;
     elapsedMs.value = 0;
   }
+  // #ifdef APP-PLUS
+  else {
+    // 切句时也撤销仍在等待系统权限的原生请求。
+    recorder.cancel();
+  }
+  // #endif
   audioError.value = null;
   store.clearSaveError();
   currentIndex.value = index;

@@ -12,6 +12,7 @@ import { encodeSyncPushRequest } from "./sync-json";
 import { InvalidArgumentError } from "../repositories/errors";
 import { parseToken } from "../repositories/record-parse";
 import type { EventSettlement } from "../repositories/types";
+import { encodeQuery } from "./query";
 
 export interface FetchInit {
   readonly method: string;
@@ -113,13 +114,13 @@ async function getPull(
   query: SyncPullQuery,
 ): Promise<SyncPullResponseData> {
   validatePullQuery(query);
-  const params = new URLSearchParams({
+  const params = encodeQuery({
     childId: query.childId,
     streamEpoch: query.streamEpoch,
     cursor: query.cursor,
     limit: String(query.limit),
   });
-  const response = await send(fetchImpl, `${joinUrl(baseUrl, "/api/v1/sync/pull")}?${params.toString()}`, {
+  const response = await send(fetchImpl, `${joinUrl(baseUrl, "/api/v1/sync/pull")}?${params}`, {
     method: "GET",
     headers: headers(deviceToken),
   });

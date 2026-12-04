@@ -58,7 +58,7 @@
 | S25 | 奖励页和连续徽章 | 已合并 | [#20](https://github.com/Millerchu/guoyu-english/pull/20) | Codex | 2026-12-03 |
 | S26 | 周报和月报 | 已合并 | | Codex | 2026-12-03 |
 | S27 | 按主题扩充，一主题一个 PR | 进行中 | | Codex（Numbers） | |
-| S28 | Android 本地库 | 可开始 | | | |
+| S28 | Android 本地库 | 进行中 | | Codex | |
 | S29 | 家庭局域网验收 | 等待依赖 | | | |
 
 ## 已确认的产品要求
@@ -637,6 +637,8 @@ S09 的 Push 编码器只发送 eventId、eventType、stepId 和可选 targetId�
 - 验收标准：按实际脚本打包。本阶段仍要通过一次 H5 构建。
 - 不要碰：已通过的 H5 交互规则。
 - 风险：条件编译把 H5 构建弄坏就不算完成。
+- 实施：Android 通过原生 SQLite 桥保存进度、待同步事件与 Pull 游标。当天课程资源在私有目录逐项校验后发布。「跟我说」和「读一句」使用原生 AAC 录音，支持权限拒绝、30 秒停止、页内回放和离页清理。App 资源编译和 APK 前置条件见[客户端说明](../client/README.md#android-应用资源和-apk)。
+- 本机验证（2026-12-04）：类型检查、76 项客户端检查、H5 构建和 App 资源编译通过。生成的 App manifest 声明 SQLite、`com.guoyu.english`、API 26 和麦克风权限。Chromium 使用模拟麦克风和隔离后端，从首页配对，屏蔽 API 与媒体请求后走完动物课五步，刷新后保留 11 颗待确认星。恢复网络后回显 11 颗已确认星和一张贴纸，重复加载奖励数量一致。APK、Android 设备、家庭 NAS 及设备信任的 HTTPS 待验收。
 
 ## S29 家庭环境验收
 

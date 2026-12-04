@@ -95,6 +95,19 @@ function readGlobalUniStorage(): UniStorageLike | null {
 }
 
 export function createDefaultStorage(): KeyValueStorage | null {
+  // #ifdef APP-PLUS
+  if (typeof plus !== "undefined" && plus.storage) {
+    return {
+      getItem: (key) => plus.storage.getItem(key),
+      setItem: (key, value) => {
+        plus.storage.setItem(key, value);
+        if (plus.storage.getItem(key) !== value) throw new Error("Android 本地设置保存失败");
+      },
+      removeItem: (key) => plus.storage.removeItem(key),
+    };
+  }
+  // #endif
+  // #ifndef APP-PLUS
   if (typeof globalThis.localStorage !== "undefined") {
     return {
       getItem: (key) => globalThis.localStorage.getItem(key),
@@ -124,6 +137,7 @@ export function createDefaultStorage(): KeyValueStorage | null {
       },
     };
   }
+  // #endif
   return null;
 }
 

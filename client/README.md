@@ -21,7 +21,7 @@ S25 从已配对设备的首页进入「我的奖励」（`pages/reward/index`�
 | UI | 主题化自定义儿童组件 | 不直接套 Vant 默认皮肤。已落地 `src/styles/tokens.css` 与 `src/components/` |
 | Node | `^18.0.0 \|\| >=20.0.0` | 与脚手架锁定的 Vite `5.2.8` 的 `engines` 相同 |
 | 包管理 | npm | 锁文件是 `package-lock.json` |
-| Android 最低版本 | Android 8.0（API 26） | `src/manifest.json` 已写 `minSdkVersion` 26。还没有 APK |
+| Android 最低版本 | Android 8.0（API 26） | `src/manifest.json` 声明 `minSdkVersion: 26` |
 | 应用 ID | `com.guoyu.english` | 已写入 `src/manifest.json` 的 Android `packagename` |
 
 ## 当前目录
@@ -102,9 +102,11 @@ tabBar、游戏入口仍有评审分歧，共享契约没有登记 tabBar。本�
 
 Push 请求使用 `schemaVersion`、`streamEpoch` 和 `events`。重试沿用原 UUID、儿童 ID、UTC 发生时间和载荷。缺少归属或时间的旧事件保留在本机。单批最多 100 条、256 KiB。网络失败按 5 秒、15 秒、45 秒、最长 5 分钟退避，抖动不超过该档；`429` 优先使用 `Retry-After`。`DEVICE_REVOKED` 停止同步，不把队列改记到别的身份。事件字段见 [API v1](../docs/api/api-v1.md#同步)。
 
-H5 数据库名是 `guoyu-english`。Android 请求的库路径是应用私有的 `_doc/guoyu-english.db`。`ANDROID_SQLITE_DEVICE_VERIFIED` 固定为 `false`：自动化测试用注入的 SQLite 执行同一条 SQL，没有 Android 真机、模拟器或 HBuilderX 打包结果。
+H5 使用名为 `guoyu-english` 的 IndexedDB。Android 使用应用私有的 `_doc/guoyu-english.db`。App 构建从 SQLite 桥打开仓储，桥缺失时拒绝读写。旧库增量填补所需列，保留原有进度和队列。
 
-H5 在线同步后为当天课程检查资源包版本。自由复习从已校验的包读取配对所需图音。资源文件进入独立的 Cache Storage 缓存，确认大小、MIME 和 SHA-256 后才发布该缓存。播放优先读取最新的完整版本，也兼容此前缓存的素材。包空间上限为 300 MiB，可查询浏览器配额时为现有数据预留 50 MiB 余量。原生资源包落盘、跨日预下载和 H5 离线冷启动属于后续验收。
+当天课程在在线同步后检查资源包版本。H5 使用 Cache Storage，自由复习也从已校验的包读取图音。Android 下载到应用私有的 `_doc/guoyu-packs/`，核对 MIME、大小和 SHA-256 后更新安装索引，从已发布的文件播放。包容量上限为 300 MiB，Android 在下载时为设备保留至少 50 MiB 可用空间。SHA-256 使用锁定的 `@noble/hashes` 1.8.0（MIT）。[上游版本与许可证](https://github.com/paulmillr/noble-hashes/tree/32f700f38ec49d7e6b2ab687904d6b2d7d60d80a)
+
+Android 的「跟我说」和「读一句」在点击录音后请求应用麦克风权限，使用原生 AAC 录音，单次限 30 秒。录音文件只供当前页面回放，正常离页释放录音和回放资源。学习进度及待同步事件保存在 SQLite。
 
 客户端只做三件事：
 
@@ -139,6 +141,7 @@ npm run check:s12
 npm run check:s15
 npm run check:s16-s17
 npm run check:s24
+npm run check:s28
 npm run dev:h5
 npm run build:h5
 ```
@@ -149,13 +152,25 @@ npm run build:h5
 
 `check:s24` 覆盖拼读接口参数、题目与素材引用检查，以及本机进度按设备、儿童与版本隔离。
 
+`check:s28` 用注入的原生桥验证 SQLite 初始化恢复、录音限制与取消，以及资源包校验和回退。真机验证标志 `ANDROID_SQLITE_DEVICE_VERIFIED`、`ANDROID_AUDIO_DEVICE_VERIFIED` 均为 `false`。
+
 本机 H5 开发服务器将 `/api/` 代理到 `GUOYU_DEV_API_ORIGIN`，默认是 `http://127.0.0.1:8080`。H5 发布包使用同源的 `/api/` 与 `/media/`。Android 构建时用 `VITE_GUOYU_SERVER_ORIGIN` 配置设备信任的 HTTPS 源地址。
 
 家长通过[已实现的身份接口](../docs/api/api-v1.md#配对与任务)引导家庭、建档和生成配对码。学习页在首次在线领取当天任务后可使用本机缓存，供已打开的 H5 应用在服务不可达时学习。跨日领取、H5 冷启动离线与 Android 真机按后续验收计划验证。
 
 `dev:h5` 启动开发服务器。`build:h5` 的页面在 `dist/build/h5/`。
 
-没有 `dev:app` 脚本。Android 打包仍要 HBuilderX，本阶段没有 APK，也没有真机结果。
+### Android 应用资源和 APK
+
+在 `client/` 执行以下命令。实际装机时，将示例地址换成设备信任的家庭 HTTPS 源，地址仅含协议、主机及可选端口。
+
+```bash
+VITE_GUOYU_SERVER_ORIGIN=https://guoyu.example.invalid npm run build:app
+```
+
+CLI 生成 `dist/build/app/`，其中 `manifest.json` 包含 SQLite 模块、`com.guoyu.english`、API 26 和网络及麦克风权限。此目录供 HBuilderX 调试或导入 Android 原生工程。生成可安装 APK 需要匹配的 DCloud 原生运行时、应用 AppID 与 Android 签名。Android 离线 SDK 路线还需要为包名与签名配置对应的 AppKey，并以原生工程的 `minSdkVersion = 26` 为准。[DCloud CLI 说明](https://uniapp.dcloud.net.cn/quickstart-cli.html) · [Android 离线 SDK 指南](https://nativesupport.dcloud.net.cn/AppDocs/usesdk/android.html)
+
+在 API 26 及较新 Android 设备的验收路径是从首页配对、等待当天课程下载、断开家庭服务再冷启动，验证进度保存、录音授权与拒绝、回放和联网后的奖励收敛。
 
 ## 禁止提交
 

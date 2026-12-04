@@ -7,7 +7,12 @@ import { createSyncHttpTransport, type SyncHttpTransportOptions } from "../api/s
 import { findAnimalsLessonContent, listAnimalsMediaKeys } from "../learning/animals-lesson";
 import { getOrCreateDeviceId, readDeviceSession, saveDeviceSession, type DeviceSession } from "../learning/device-session";
 import type { PreparedTodayTask } from "../learning/prepared-task";
+// #ifdef APP-PLUS
+import { androidContentPackCache } from "../media/android-content-pack";
+// #endif
+// #ifndef APP-PLUS
 import { installContentPack, supportsContentPackCache } from "../media/content-pack-cache";
+// #endif
 import { learningRepository } from "../repositories/platform";
 import { pullScope } from "../repositories/task-activity";
 import { backoffDelayMs } from "../sync/backoff";
@@ -97,7 +102,15 @@ export const useConnectionStore = defineStore("connection", () => {
   }
 
   function prepareMedia(task: PreparedTodayTask, options: SyncHttpTransportOptions): void {
-    if (mediaPreparation || devicePlatform() !== "H5" || !supportsContentPackCache()) return;
+    if (mediaPreparation) return;
+    // #ifdef APP-PLUS
+    const cache = androidContentPackCache();
+    const origin = options.baseUrl;
+    if (!cache || !origin) return;
+    // #endif
+    // #ifndef APP-PLUS
+    if (!supportsContentPackCache()) return;
+    // #endif
     mediaPreparation = (async () => {
       const api = createContentPackApi(options);
       const appVersion = uni.getAppBaseInfo?.()?.appVersion ?? "0.0.0";
@@ -106,7 +119,12 @@ export const useConnectionStore = defineStore("connection", () => {
       const manifest = await api.manifest(pack);
       const paths = new Set(manifest.assets.map((asset) => asset.path));
       if (!listAnimalsMediaKeys().every((path) => paths.has(path))) return;
+      // #ifdef APP-PLUS
+      await cache.install(manifest, origin);
+      // #endif
+      // #ifndef APP-PLUS
       await installContentPack(manifest);
+      // #endif
       mediaReady.value = true;
     })()
       .catch(() => {
