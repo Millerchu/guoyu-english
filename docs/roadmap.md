@@ -58,7 +58,7 @@
 | S25 | 奖励页和连续徽章 | 已合并 | [#20](https://github.com/Millerchu/guoyu-english/pull/20) | Codex | 2026-12-03 |
 | S26 | 周报和月报 | 已合并 | | Codex | 2026-12-03 |
 | S27 | 按主题扩充，一主题一个 PR | 进行中 | | Codex（Numbers） | |
-| S28 | Android 本地库 | 进行中 | | Codex | |
+| S28 | Android 本地库 | 已合并 | [#22](https://github.com/Millerchu/guoyu-english/pull/22) | Codex | 2026-12-04 |
 | S29 | 家庭局域网验收 | 等待依赖 | | | |
 
 ## 已确认的产品要求
