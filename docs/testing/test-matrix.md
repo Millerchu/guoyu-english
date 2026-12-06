@@ -22,9 +22,9 @@
 
 | 编号 | 优先级 | 场景（对齐 V1.9 第 27.1 节） | 预期结果 | 关联阶段与现有验证资产 | 当前状态与边界说明 |
 | --- | --- | --- | --- | --- | --- |
-| T01 | P0 | 下载课程后让 NAS 不可达（关 NAS 或离开局域网） | 已有内容可学；仅断公网不能作为通过证据 | S11、S15、S29；Chromium 阻断 `/api` 与 `/media` 演练 | `待 S29 / 真机验收`：本机已验证阻断接口与媒体路径后缓存可学，但真实关闭家庭 NAS / 脱离家庭 Wi-Fi 及 H5 冷启动离线待 S29 与 Android 真机验收 |
-| T02 | P0 | 离线完成五个步骤并打开学习日历 | 星星预估立即可见，状态/outbox 重启不丢；重连结算不叠加 | S09、S11、S12、S17、S25、S28；`check-storage.mts`、`check-s16-s17.mts`、`RewardSummaryTest` | `本机已验证（待真机/NAS）`：本机 Chromium 离线走完五步刷新保留 11 颗待确认星，回网后转为 11 颗已确认星且不翻倍；真机重启待验 |
-| T03 | P0 | 重复提交同一 `eventId` 两次 | 服务端 `learning_event` 仅一条，星星不重复 | S07、S11；`SyncLedgerTest` | `本机自动回归已覆盖`：PostgreSQL 16 唯一约束与幂等重放测试通过，二次提交返回 `DUPLICATE`，星数与贴纸不变 |
+| T01 | P0 | 下载课程后让 NAS 不可达（关 NAS 或离开局域网） | 已有内容可学；仅断公网不能作为通过证据 | S11、S15、S29；Chromium 阻断 `/api` 与 `/media` 演练 | `NAS 浏览器隔离验证通过（待真机）`：真实 NAS 上的隔离项目验证浏览器会话失去 API 和媒体直连后仍可用缓存学习。平板离开家庭 Wi-Fi、H5 离线冷启动和 Android 真机待验 |
+| T02 | P0 | 离线完成五个步骤并打开学习日历 | 星星预估立即可见，状态/outbox 重启不丢；重连结算不叠加 | S09、S11、S12、S17、S25、S28、S29；`check-storage.mts`、`check-s16-s17.mts`、`RewardSummaryTest` | `NAS 浏览器隔离验证通过部分场景`：离线完成五步得到 11 颗待确认星，回网后刷新同步为 11 颗确认星、1 张贴纸。本次未操作学习日历，真机重启和无刷新自动同步待验 |
+| T03 | P0 | 重复提交同一 `eventId` 两次 | 服务端 `learning_event` 仅一条，星星不重复 | S07、S11、S29；`SyncLedgerTest` | `NAS 隔离验证通过`：21 条学习事件原批次重放均返回 `DUPLICATE`，学习事件、星星和贴纸数量均保持不变 |
 | T04 | P0 | 两台设备同日完成相同课程后同步 | 同日只打卡一次，同词仅一星，时长取设备分组最大值 | S07、S12、S17、S26；`SyncLedgerTest`、`LearningCalendarIntegrationTest`、`ParentDashboardIntegrationTest` | `部分覆盖（含未实现子项）`：跨设备同日单次打卡、同 `grantKey` 单颗星已覆盖；有效学习时长事实采集尚未接入（S26 报表当前显式展示「暂无数据」） |
 | T05 | P0 | Push 已提交但超时，跨过 30 天后重试 | 当前有效身份先去重，返回原 ACK/奖励，不重做时效校验；已撤销身份仍拒绝 | S07；`SyncLedgerTest` | `本机自动回归已覆盖`：先校验设备有效性与 `eventId` 已提交结果，再对新事件做 30 天窗口校验；已撤销设备直接拒绝 |
 | T06 | P0 | Pull 中途杀进程并重启 | `cursor` 不越过尚未持久化的变更 | S09、S28；`check-storage.mts`、`check-s28.mts` | `本机自动回归已覆盖`：IndexedDB 与 SQLite 桥均验证写变更失败时整页回滚、`nextCursor` 不推进 |
@@ -33,7 +33,7 @@
 | T09 | P0 | 家长撤销 Android 设备后尝试 Push | 拒绝写入且不混入其他儿童记录 | S06、S07、S11、S16；`OnboardingFlowTest`、`SyncLedgerTest`、`ParentDashboardIntegrationTest` | `本机自动回归已覆盖`：撤销后 Push/Pull 返回 `DEVICE_REVOKED`，端侧停止同步且不改写队列儿童归属 |
 | T10 | P0 | 设备时区/档案时区、7 天计划、午夜跨月及日期前后跳 | 已发行任务不改；窗口结束生效，边界有效区间唯一；会话拆分不重复累计 | S08、S14、S17；`TodayTaskTest`、`LearningCalendarIntegrationTest` | `部分覆盖（含未实现子项）`：设备时区不影响上海学习日、7 天任务冻结不可改、23:30/00:30 跨日切分已覆盖；家长修改时区生效 API 与时长会话拆分尚未实现 |
 | T11 | P1 | 浏览器清理 IndexedDB/Cache 后重新进入 | 提示重新下载，服务端记录仍在 | S11、S15；`SyncLedgerTest`、`check-s15.mts` | `本机已验证（待真机/NAS）`：新浏览器会话配对/Pull 可完整拉回服务端进度与星星并重装当天资源包；移动端浏览器清理存储交互待真机复核 |
-| T12 | P0 | NAS 重启、应用升级与还原旧 PG 备份 | 普通重启保留数据；还原强制新 epoch 和重认证，目标 RPO 按成功备份计算，不承诺零丢失 | S03、S21、S22、S29；隔离 Compose 备份与恢复演练 | `本机已验证（待真机/NAS）`：隔离 Compose + PostgreSQL 16 已验证备份还原强制轮换 `streamEpoch` 与全部凭证；真实家庭 NAS 重启与恢复演练待 S29 执行 |
+| T12 | P0 | NAS 重启、应用升级与还原旧 PG 备份 | 普通重启保留数据；还原强制新 epoch 和重认证，目标 RPO 按成功备份计算，不承诺零丢失 | S03、S21、S22、S29；隔离 Compose 备份与恢复演练 | `NAS 隔离验证通过部分场景`：真实 NAS 重启测试项目的后端后数据保留，备份恢复到独立项目后代次轮换，旧设备令牌拒绝访问，示例音频可读。整台 NAS 重启、应用升级及正式实例备份仍待验 |
 | T13 | P0 | SPEAK 与 READ 拒绝麦克风后听完示范并跳过 | 写 `SKIPPED` 可打卡，无对应星星；家长报告有原因，补做只发一次 | S12、S13、S16、S26；`S12SyncRulesTest`、`ParentDashboardIntegrationTest`、`check-s12.mts` | `部分覆盖（含未实现子项）`：S13 已在「跟我说（SPEAK）」完整实现跳过打卡、零星、家长概览/周月报展示及补录单次发星；按 S13 契约边界未改动「读一句（READ）」页面跳过分支 |
 | T14 | P0 | 5 个词分别完成、同词重录、跨设备重复 | 5 个不同 key 得 5 星；同词/同课游戏均不重复 | S07、S12；`SyncLedgerTest`、`S12SyncRulesTest` | `本机自动回归已覆盖`：5 句跟读/朗读按 `sentenceId` 各得 1 星，课程小游戏按 `COURSE_GAME_STAR:animals-001` 每日限 1 星，重录与跨设备重复不加星 |
 | T15 | P0 | 录音上传超限、伪 MIME、重复 PUT 与关闭同步 | 拒绝异常；同 ID 同哈希幂等，关闭后无新增上传，学习仍完成 | S20；`RecordingIntegrationTest` + 隔离 Compose FFprobe 验证 | `本机已验证（待真机/NAS）`：默认关闭上传不影响学习同步，超限（413）、伪 MIME（415）、同 ID 幂等（201/200）已在隔离容器验证；NAS 实机待验 |
@@ -81,4 +81,4 @@
    ```bash
    ./mvnw test
    ```
-3. **家庭局域网验收（S29）**：按 [开发计划 S29](../roadmap.md#s29-家庭环境验收) 与 [部署说明](../../deploy/README.md) 在真实 NAS 与设备信任的 HTTPS 环境下执行，并另存日期开头的实测记录文档。
+3. **家庭局域网验收（S29）**：真实 NAS 的隔离浏览器离线联调、重启和备份恢复已完成。可信 HTTPS 和真机结果见 [S29 家庭局域网验收记录](20261206-S29-家庭局域网验收.md)。
