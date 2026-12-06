@@ -2,7 +2,7 @@
 
 存放**自制或已取得授权**的演示素材：示例单词卡、示例音频、示例绘本页。
 
-> **当前状态：** 动物课十段慢速英文示范音在 [`audio/animals/`](audio/animals/MANIFEST.md)，五个自制 SVG 在 [`image/animals/`](image/animals/MANIFEST.md)；S27 扩充的颜色课（`colors-001` v1）十段慢速英文示范音在 [`audio/colors/`](audio/colors/MANIFEST.md)，五个自制 SVG 在 [`image/colors/`](image/colors/MANIFEST.md)。
+> **当前状态：** 动物课十段慢速英文示范音在 [`audio/animals/`](audio/animals/MANIFEST.md)，五个自制 SVG 在 [`image/animals/`](image/animals/MANIFEST.md)；S27 扩充的颜色课（`colors-001` v1）十段慢速英文示范音在 [`audio/colors/`](audio/colors/MANIFEST.md)，五个自制 SVG 在 [`image/colors/`](image/colors/MANIFEST.md)；数字课（`numbers-001` v1）十五段慢速英文示范音在 [`audio/numbers/`](audio/numbers/MANIFEST.md)，十个自制计数卡 SVG 在 [`image/numbers/`](image/numbers/MANIFEST.md)。
 > 这个目录永远不该出现真实用户内容——不放真实儿童录音、不放家庭照片、不放从商业 App 里扒下来的任何东西，也不提交 TTS API Key。
 
 ## 用途边界
@@ -25,8 +25,10 @@
 media-samples/
 ├── image/animals/          # 动物课五个自制 SVG 和 MANIFEST.md
 ├── image/colors/           # 颜色课五个自制 SVG 和 MANIFEST.md
+├── image/numbers/          # 数字课十个自制计数卡 SVG 和 MANIFEST.md
 ├── audio/animals/          # 动物课十段 mp3、MANIFEST.md、metadata.json
 ├── audio/colors/           # 颜色课十段 mp3、MANIFEST.md、metadata.json
+├── audio/numbers/          # 数字课十五段 mp3、MANIFEST.md、metadata.json
 ├── tts/tts.config.yaml     # 语速、音色、风格、三项停顿
 ├── tools/                  # 可替换的生成工具，不绑定厂商 SDK
 ├── book/little-cat-finds-home/v1/ # 《小猫找家》六页绘本与点读音频
