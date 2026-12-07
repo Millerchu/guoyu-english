@@ -2,16 +2,19 @@ import { buildMediaRequestUrl } from "../media/media-assets";
 import { listInstalledContentPacks } from "../media/content-pack-cache";
 import { isRecord, UUID_PATTERN } from "../repositories/record-parse";
 import type { LearningAction } from "../repositories/types";
-import { ANIMALS_LESSON_V1, STEP_ROUTES } from "./animals-lesson";
+import { ANIMALS_LESSON_V1, ANIMALS_LESSON_V2, STEP_ROUTES, type AnimalsLessonContent } from "./animals-lesson";
 import { readDeviceSession } from "./device-session";
 import { createDefaultStorage } from "./prepared-task";
 import { createUuidV4 } from "./uuid";
 
 export const FREE_PRACTICE_ROUTE = `${STEP_ROUTES["step-game"]}?context=FREE`;
-export const FREE_PRACTICE_LESSON = ANIMALS_LESSON_V1;
+export const FREE_PRACTICE_LESSON = ANIMALS_LESSON_V2;
+const FREE_PRACTICE_CANDIDATE_LESSONS: readonly AnimalsLessonContent[] = [
+  ANIMALS_LESSON_V2,
+  ANIMALS_LESSON_V1,
+];
 
 const lexemeIds = FREE_PRACTICE_LESSON.lexemes.map((item) => item.lexemeId);
-const mediaKeys = FREE_PRACTICE_LESSON.lexemes.flatMap((item) => [item.imageKey, item.audioKey]);
 
 export interface FreePracticeRound {
   readonly eventId: string;
@@ -33,23 +36,39 @@ export function currentFreePracticeScope(): FreePracticeScope | null {
   };
 }
 
+export interface CachedFreePracticeBundle {
+  readonly lesson: AnimalsLessonContent;
+  readonly media: ReadonlyMap<string, Response>;
+}
+
+export async function resolveCachedFreePractice(
+  storage: CacheStorage | undefined = globalThis.caches,
+): Promise<CachedFreePracticeBundle | null> {
+  if (!storage || typeof URL.createObjectURL !== "function") return null;
+  const packs = await listInstalledContentPacks(storage);
+  for (const candidate of FREE_PRACTICE_CANDIDATE_LESSONS) {
+    const mediaKeys = candidate.lexemes.flatMap((item) => [item.imageKey, item.audioKey]);
+    for (const pack of packs) {
+      if (pack.manifest.lessonId !== candidate.lessonId
+          || pack.manifest.lessonVersion !== candidate.version) continue;
+      const paths = new Set(pack.manifest.assets.map((asset) => asset.path));
+      if (!mediaKeys.every((key) => paths.has(key))) continue;
+      const entries = await Promise.all(mediaKeys.map(async (key) => [
+        key, await storage.match(buildMediaRequestUrl(key), { cacheName: pack.cacheName }),
+      ] as const));
+      const available = entries.filter((entry): entry is readonly [string, Response] => entry[1]?.ok === true);
+      if (available.length === mediaKeys.length) {
+        return { lesson: candidate, media: new Map(available) };
+      }
+    }
+  }
+  return null;
+}
+
 export async function cachedFreePracticeMedia(
   storage: CacheStorage | undefined = globalThis.caches,
 ): Promise<ReadonlyMap<string, Response> | null> {
-  if (!storage || typeof URL.createObjectURL !== "function") return null;
-  const packs = await listInstalledContentPacks(storage);
-  for (const pack of packs) {
-    if (pack.manifest.lessonId !== FREE_PRACTICE_LESSON.lessonId
-        || pack.manifest.lessonVersion !== FREE_PRACTICE_LESSON.version) continue;
-    const paths = new Set(pack.manifest.assets.map((asset) => asset.path));
-    if (!mediaKeys.every((key) => paths.has(key))) continue;
-    const entries = await Promise.all(mediaKeys.map(async (key) => [
-      key, await storage.match(buildMediaRequestUrl(key), { cacheName: pack.cacheName }),
-    ] as const));
-    const available = entries.filter((entry): entry is readonly [string, Response] => entry[1]?.ok === true);
-    if (available.length === mediaKeys.length) return new Map(available);
-  }
-  return null;
+  return (await resolveCachedFreePractice(storage))?.media ?? null;
 }
 
 export function newFreePracticeRound(): FreePracticeRound {

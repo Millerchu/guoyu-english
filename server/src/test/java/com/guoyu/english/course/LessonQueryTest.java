@@ -122,7 +122,7 @@ class LessonQueryTest {
             assertThat(count(statement, "SELECT count(*) FROM lesson_option WHERE lesson_id = 'animals-001' AND lesson_version = 1")).isEqualTo(5);
             assertThat(count(statement,
                     "SELECT count(*) FROM media_asset WHERE storage_key LIKE 'image/animals/%' OR storage_key LIKE 'audio/animals/%'"))
-                    .isEqualTo(15);
+                    .isEqualTo(25);
             try (ResultSet options = statement.executeQuery(
                     "SELECT question_id, count(*) AS option_count "
                             + "FROM lesson_question_option "

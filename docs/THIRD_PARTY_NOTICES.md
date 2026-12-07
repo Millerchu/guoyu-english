@@ -1,7 +1,7 @@
 # 第三方软件、外部参考与素材来源声明（THIRD_PARTY_NOTICES）
 
-- 更新日期：2026-12-06
-- 适用范围：果语（Guoyu English）主干 S01–S28，对应 [V1.9 详细设计](设计文档/guoyu-english-detailed-design-v1.9.docx) 第 21.4、21.5 节与 [开发计划](roadmap.md)
+- 更新日期：2026-12-07
+- 适用范围：果语（Guoyu English）主干 S01–S28 及 v2 神经语音升级，对应 [V1.9 详细设计](设计文档/guoyu-english-detailed-design-v1.9.docx) 第 21.4、21.5 节与 [开发计划](roadmap.md)
 - 结论：仓库仅通过包管理器锁定宽松开源协议（Apache-2.0、MIT、BSD、PostgreSQL）的运行时依赖；GPL/AGPL 外部项目仅作业务或交互思路参考，未移植源码；所有入库演示图像与示范音频均为自制或维护端离线合成，不含第三方受版权保护的教材、插画、商业配音或真实儿童数据。
 - 声明性质：本文件用于工程合规核查与来源追溯，不替代正式法律意见。后续对外公开仓库或分发构建产物时，须随附相应依赖的原始版权与许可证文本。
 
@@ -32,7 +32,7 @@
 | `org.springframework.security:spring-security-crypto` | https://github.com/spring-projects/spring-security | 随 Spring Boot `3.5.16` 管理（`6.5.11`） | Apache-2.0 | 家长 PIN 码 Argon2id 哈希与安全随机数工具 | 否 |
 | `org.bouncycastle:bcprov-jdk18on` | https://github.com/bcgit/bc-java | `1.80.2` | MIT（Bouncy Castle License） | Argon2id 底层密码学原语支持 | 否 |
 | `com.baomidou:mybatis-plus-spring-boot3-starter` | https://github.com/baomidou/mybatis-plus | `3.5.18` | Apache-2.0 | SQL 映射与持久化数据访问 | 否 |
-| `org.flywaydb:flyway-core`、`flyway-database-postgresql` | https://github.com/flyway/flyway | 随 Spring Boot `3.5.16` 管理 | Apache-2.0 | PostgreSQL 数据库版本化迁移（`V1`–`V12`） | 否 |
+| `org.flywaydb:flyway-core`、`flyway-database-postgresql` | https://github.com/flyway/flyway | 随 Spring Boot `3.5.16` 管理 | Apache-2.0 | PostgreSQL 数据库版本化迁移（`V1`–`V13`） | 否 |
 | `org.postgresql:postgresql` | https://github.com/pgjdbc/pgjdbc | 随 Spring Boot `3.5.16` 管理 | BSD-2-Clause | PostgreSQL JDBC 驱动 | 否 |
 | `org.testcontainers:junit-jupiter`、`postgresql` | https://github.com/testcontainers/testcontainers-java | 随 Spring Boot `3.5.16` 管理 | MIT | 容器化 PostgreSQL 16 集成测试（仅 `test` 作用域） | 否 |
 | Maven Wrapper（`mvnw`） | https://github.com/apache/maven-wrapper | Maven `3.9.16` | Apache-2.0 | 统一服务端构建入口 | 否 |
@@ -47,7 +47,8 @@
 | Eclipse Temurin JRE / Maven 构建镜像 | https://adoptium.net/ | `eclipse-temurin:17.0.20.1_1-jre-alpine` / `maven:3.9.16-eclipse-temurin-17` | GPL-2.0-with-classpath-exception / Apache-2.0 | 服务端编译与容器内 Java 17 运行时 | 否 |
 | Nginx / Node 构建镜像 | https://nginx.org/ / https://nodejs.org/ | `nginx:1.30.6-alpine` / `node:20.20.2-bookworm` | BSD-2-Clause / MIT | H5 静态资源托管、`/api/` 反代与 `/media/` 只读挂载 | 否 |
 | FFmpeg / FFprobe | https://ffmpeg.org/ | Alpine `apk` 包 / 维护端本地安装 | LGPL-2.1+ / GPL-2.0+（视编译选项） | 服务端通过独立子进程调用 `ffprobe` 校验私有录音容器与时长；维护端合成示范音时转码 MP3。未链接或修改 FFmpeg 源码 | 否 |
-| `espeak-ng` | https://github.com/espeak-ng/espeak-ng | 维护端本地安装（不进运行镜像） | GPL-3.0+ | 仅维护端脚本命令行调用生成离线英文示范 MP3，不进入服务端或客户端分发产物 | 否 |
+| `espeak-ng` | https://github.com/espeak-ng/espeak-ng | 维护端本地安装（不进运行镜像） | GPL-3.0+ | 仅维护端脚本命令行调用生成 v1 离线英文示范 MP3，不进入服务端或客户端分发产物 | 否 |
+| `Kokoro-82M` / `kokoro-js` | https://github.com/hexgrad/kokoro / https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX | `v1.0` / `kokoro-js 1.2.1`（维护端离线执行，不进运行镜像） | Apache-2.0 | 仅维护端脚本 `media-samples/tools/generate_kokoro_v2.mjs` 离线推理生成 v2 慢速英文示范 MP3，不进入服务端或客户端运行时依赖 | 否 |
 
 ---
 
@@ -78,6 +79,11 @@
 | 数字课示范音（`numbers-001` v1） | [`media-samples/audio/numbers/MANIFEST.md`](../media-samples/audio/numbers/MANIFEST.md) | 15 段 MP3 | `OFFLINE_TTS` | 维护端 `espeak-ng` 离线合成英文示范音；待人工听审 |
 | 短绘本《小猫找家》（v1） | [`media-samples/book/little-cat-finds-home/v1/MANIFEST.md`](../media-samples/book/little-cat-finds-home/v1/MANIFEST.md) | 6 页 SVG + 6 段 MP3 | `HOMEMADE` / `OFFLINE_TTS` | 自编六页短绘本与离线合成点读音，不含商业绘本扫描件 |
 | 动物词自然拼读（v1） | [`media-samples/phonics/animals/v1/MANIFEST.md`](../media-samples/phonics/animals/v1/MANIFEST.md) | 6 段字母音 MP3（复用动物课图文） | `OFFLINE_TTS` | 维护端离线合成字母音；清单已注明待人工听审 |
+| 动物课示范音（`animals-001` v2） | [`media-samples/audio/animals/v2/MANIFEST.md`](../media-samples/audio/animals/v2/MANIFEST.md) | 10 段 MP3 | `OFFLINE_TTS` | 维护端 `Kokoro-82M v1.0`（`af_heart`，Apache-2.0）按 `0.80` 倍速离线合成慢速温暖示范音 |
+| 颜色课示范音（`colors-001` v2） | [`media-samples/audio/colors/v2/MANIFEST.md`](../media-samples/audio/colors/v2/MANIFEST.md) | 10 段 MP3 | `OFFLINE_TTS` | 维护端 `Kokoro-82M v1.0`（`af_heart`，Apache-2.0）离线合成慢速温暖示范音 |
+| 数字课示范音（`numbers-001` v2） | [`media-samples/audio/numbers/v2/MANIFEST.md`](../media-samples/audio/numbers/v2/MANIFEST.md) | 15 段 MP3 | `OFFLINE_TTS` | 维护端 `Kokoro-82M v1.0`（`af_heart`，Apache-2.0）离线合成慢速温暖示范音 |
+| 短绘本《小猫找家》（v2 点读音） | [`media-samples/book/little-cat-finds-home/v2/MANIFEST.md`](../media-samples/book/little-cat-finds-home/v2/MANIFEST.md) | 6 段 MP3（复用 v1 原创 WebP 插图） | `OFFLINE_TTS` | 维护端 `Kokoro-82M v1.0`（`af_heart`，Apache-2.0）离线合成绘本点读音 |
+| 动物词自然拼读（v2） | [`media-samples/phonics/animals/v2/MANIFEST.md`](../media-samples/phonics/animals/v2/MANIFEST.md) | 6 段字母音 MP3（复用动物课 v2 熟词与 v1 图） | `OFFLINE_TTS` | 维护端从 `Kokoro-82M v1.0` 熟词波形按音素边界截取纯辅音示范音 |
 
 ---
 

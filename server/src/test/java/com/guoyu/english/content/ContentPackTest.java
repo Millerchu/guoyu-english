@@ -38,6 +38,7 @@ class ContentPackTest {
 
     private static final String PACKS = "/api/v1/content/packs";
     private static final String ANIMALS_MANIFEST = PACKS + "/animals-l0/manifest?version=1";
+    private static final String ANIMALS_V2_MANIFEST = PACKS + "/animals-l0/manifest?version=2";
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16");
@@ -77,17 +78,39 @@ class ContentPackTest {
     @Test
     void publishedManifestMatchesEveryAnimalAssetAndKeepsFrozenMetadata() throws Exception {
         JsonNode catalogue = data(get(cataloguePath(childId), deviceToken));
-        assertThat(catalogue.path("packs")).map(pack -> pack.path("packId").asText())
-                .containsExactly("animals-l0", "colors-l0", "numbers-l0");
+        assertThat(catalogue.path("packs"))
+                .map(pack -> pack.path("packId").asText() + ":" + pack.path("version").asInt())
+                .containsExactly("animals-l0:2", "animals-l0:1", "colors-l0:2", "colors-l0:1",
+                        "numbers-l0:2", "numbers-l0:1");
         assertThat(catalogue.at("/packs/0/packId").asText()).isEqualTo("animals-l0");
-        assertThat(catalogue.at("/packs/0/version").asInt()).isEqualTo(1);
+        assertThat(catalogue.at("/packs/0/version").asInt()).isEqualTo(2);
         assertThat(catalogue.at("/packs/0/lessonId").asText()).isEqualTo("animals-001");
-        assertThat(catalogue.at("/packs/0/lessonVersion").asInt()).isEqualTo(1);
-        assertThat(catalogue.at("/packs/1/packId").asText()).isEqualTo("colors-l0");
+        assertThat(catalogue.at("/packs/0/lessonVersion").asInt()).isEqualTo(2);
+        assertThat(catalogue.at("/packs/1/packId").asText()).isEqualTo("animals-l0");
         assertThat(catalogue.at("/packs/1/version").asInt()).isEqualTo(1);
-        assertThat(catalogue.at("/packs/1/lessonId").asText()).isEqualTo("colors-001");
+        assertThat(catalogue.at("/packs/1/lessonId").asText()).isEqualTo("animals-001");
         assertThat(catalogue.at("/packs/1/lessonVersion").asInt()).isEqualTo(1);
+        assertThat(catalogue.at("/packs/2/packId").asText()).isEqualTo("colors-l0");
+        assertThat(catalogue.at("/packs/2/version").asInt()).isEqualTo(2);
+        assertThat(catalogue.at("/packs/2/lessonId").asText()).isEqualTo("colors-001");
+        assertThat(catalogue.at("/packs/2/lessonVersion").asInt()).isEqualTo(2);
         assertThat(catalogue.path("nextCursor").isNull()).isTrue();
+
+        JsonNode manifestV2 = data(get(ANIMALS_V2_MANIFEST, deviceToken));
+        Set<String> expectedV2 = new HashSet<>();
+        addSamplePaths(expectedV2, "audio/animals/v2", ".mp3");
+        addSamplePaths(expectedV2, "image/animals", ".svg");
+        assertThat(manifestV2.path("assets")).hasSize(15);
+        Set<String> actualV2 = new HashSet<>();
+        for (JsonNode asset : manifestV2.path("assets")) {
+            String key = asset.path("path").asText();
+            assertThat(actualV2.add(key)).isTrue();
+            byte[] bytes = Files.readAllBytes(RepoPaths.mediaSamples().resolve(key));
+            assertThat(asset.path("size").asLong()).isEqualTo(bytes.length);
+            assertThat(asset.path("sha256").asText())
+                    .isEqualTo(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        }
+        assertThat(actualV2).containsExactlyInAnyOrderElementsOf(expectedV2);
 
         JsonNode manifest = data(get(ANIMALS_MANIFEST, deviceToken));
         assertThat(manifest.path("minAppVersion").asText()).isEqualTo("0.0.0");
@@ -125,13 +148,13 @@ class ContentPackTest {
         try {
             JsonNode first = data(get(cataloguePath(childId), deviceToken));
             assertThat(first.path("packs")).hasSize(20);
-            assertThat(first.at("/packs/1/version").asInt()).isEqualTo(22);
-            assertThat(first.at("/packs/19/version").asInt()).isEqualTo(4);
+            assertThat(first.at("/packs/2/version").asInt()).isEqualTo(22);
+            assertThat(first.at("/packs/19/version").asInt()).isEqualTo(5);
             String cursor = first.path("nextCursor").asText();
             JsonNode second = data(get(cataloguePath(childId) + "&cursor=" + cursor, deviceToken));
             assertThat(second.path("packs")).map(pack -> pack.path("packId").asText() + ":" + pack.path("version").asInt())
-                    .containsExactly("catalogue-test:3", "catalogue-test:2", "catalogue-test:1",
-                            "colors-l0:1", "numbers-l0:1");
+                    .containsExactly("catalogue-test:4", "catalogue-test:3", "catalogue-test:2", "catalogue-test:1",
+                            "colors-l0:2", "colors-l0:1", "numbers-l0:2", "numbers-l0:1");
             assertThat(second.path("nextCursor").isNull()).isTrue();
         } finally {
             jdbc.update("DELETE FROM content_pack WHERE pack_id = 'catalogue-test'");
@@ -144,7 +167,7 @@ class ContentPackTest {
         assertError(get(cataloguePath(childId) + "&cursor=invalid", deviceToken),
                 HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT");
         assertError(get(ANIMALS_MANIFEST, null), HttpStatus.UNAUTHORIZED, "DEVICE_REVOKED");
-        assertError(get(PACKS + "/animals-l0/manifest?version=2", deviceToken),
+        assertError(get(PACKS + "/animals-l0/manifest?version=3", deviceToken),
                 HttpStatus.CONFLICT, "PACK_VERSION_EXPIRED");
 
         jdbc.update("UPDATE client_device SET revoked = TRUE WHERE token_hash = ?", Digests.sha256Hex(deviceToken));

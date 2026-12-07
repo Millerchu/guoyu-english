@@ -538,7 +538,7 @@ class SyncLedgerTest {
         UUID id = UUID.randomUUID();
         String question = "q-" + animal;
         return new PushEvent(id.toString(), child, time, "QUESTION_ANSWERED", "step-recognize", question,
-                "COURSE", null, new QuestionAnswer(taskId, "RECOGNIZE", question, 1, "lexeme-" + animal,
+                "COURSE", null, new QuestionAnswer(taskId, "RECOGNIZE", question, 2, "lexeme-" + animal,
                         group, id, attempt, List.of(option), group, (long) attempt));
     }
 

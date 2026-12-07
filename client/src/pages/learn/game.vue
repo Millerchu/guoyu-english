@@ -148,22 +148,23 @@ import LessonProgressHeader from "../../components/LessonProgressHeader.vue";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import SaveStatusBanner from "../../components/SaveStatusBanner.vue";
 import {
-  ANIMALS_LESSON_V1,
+  ANIMALS_LESSON_V2,
   HOME_ROUTE,
   buildCourseGameBoard,
   getLexemeById,
   type AnimalLexeme,
+  type AnimalsLessonContent,
 } from "../../learning/animals-lesson";
 import { createAudioPlayer, preloadResolvedMediaUrls, resolveMediaUrl } from "../../media";
 import { useLearningStore } from "../../stores/learning";
 import { learningRepository } from "../../repositories/platform";
 import {
   FREE_PRACTICE_LESSON,
-  cachedFreePracticeMedia,
   completeFreePracticeAction,
   currentFreePracticeScope,
   newFreePracticeRound,
   readFreePracticeRound,
+  resolveCachedFreePractice,
   writeFreePracticeRound,
   type FreePracticeRound,
   type FreePracticeScope,
@@ -189,6 +190,7 @@ const freeReady = ref(false);
 const freeSaving = ref(false);
 const freeSaved = ref(false);
 const freeSaveError = ref<string | null>(null);
+const freeLesson = ref<AnimalsLessonContent>(FREE_PRACTICE_LESSON);
 let freeScope: FreePracticeScope | null = null;
 let freeRound: FreePracticeRound | null = null;
 let pendingFreeMatch: string | null = null;
@@ -197,7 +199,7 @@ let freeLoadVersion = 0;
 const ready = computed(() => freeMode.value ? freeReady.value : store.progress !== null);
 const roundSaved = computed(() => freeMode.value ? freeSaved.value : store.progress?.gameCompleted === true);
 
-const lesson = computed(() => freeMode.value ? FREE_PRACTICE_LESSON : store.progress?.lesson ?? ANIMALS_LESSON_V1);
+const lesson = computed(() => freeMode.value ? freeLesson.value : store.progress?.lesson ?? ANIMALS_LESSON_V2);
 const board = computed(() => buildCourseGameBoard(lesson.value));
 const isSaving = computed(() => freeMode.value ? freeSaving.value : store.savingTargetId !== null);
 const allMatched = computed(() =>
@@ -218,7 +220,7 @@ const activeHeaderIndex = computed(() => {
 
 const activePromptLexeme = computed(() => {
   const id = selectedWordId.value ?? selectedImageId.value;
-  return id ? getLexemeById(id) : null;
+  return id ? getLexemeById(id, lesson.value.version) : null;
 });
 
 const listenButtonLabel = computed(() => {
@@ -261,13 +263,16 @@ async function initFreePractice(): Promise<void> {
   freeReady.value = false;
   try {
     const scope = currentFreePracticeScope();
-    const media = scope ? await cachedFreePracticeMedia() : null;
-    if (!scope || !media || version !== freeLoadVersion) return;
+    const resolved = scope ? await resolveCachedFreePractice() : null;
+    if (!scope || !resolved || version !== freeLoadVersion) return;
 
-    const blobs = await Promise.all(Array.from(media, async ([key, response]) => [key, await response.blob()] as const));
+    const blobs = await Promise.all(
+      Array.from(resolved.media, async ([key, response]) => [key, await response.blob()] as const),
+    );
     if (version !== freeLoadVersion || currentFreePracticeScope()?.storageKey !== scope.storageKey) return;
     const round = readFreePracticeRound(scope) ?? newFreePracticeRound();
     clearFreeMedia();
+    freeLesson.value = resolved.lesson;
     mediaUrls.value = Object.fromEntries(blobs.map(([key, blob]) => [key, URL.createObjectURL(blob)]));
     freeScope = scope;
     freeRound = round;
@@ -375,7 +380,7 @@ async function evaluatePairIfReady(): Promise<void> {
     return;
   }
   if (imageId === wordId) {
-    const lexeme = getLexemeById(imageId);
+    const lexeme = getLexemeById(imageId, lesson.value.version);
     selectedImageId.value = null;
     selectedWordId.value = null;
     mismatchPair.value = null;

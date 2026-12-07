@@ -45,7 +45,7 @@ public class DailyAssignmentService {
 
     private static final String LESSON_ID = "animals-001";
 
-    private static final int LESSON_VERSION = 1;
+    private static final int LESSON_VERSION = 2;
 
     private static final int COMPLETION_RULE_VERSION = DailyAssignmentSnapshot.SERVER_GRADED_RECOGNIZE;
 

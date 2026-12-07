@@ -106,21 +106,21 @@ public interface SyncMapper {
 
     @Select("""
             SELECT EXISTS(SELECT 1 FROM lesson_step_sentence WHERE lesson_id='animals-001'
-              AND lesson_version=1 AND step_id=#{step} AND sentence_id=#{target})
+              AND lesson_version IN (1, 2) AND step_id=#{step} AND sentence_id=#{target})
             """)
     boolean sentenceTarget(String step, String target);
 
     @Select("""
-            SELECT EXISTS(SELECT 1 FROM lesson WHERE lesson_id=#{target} AND version=1)
+            SELECT EXISTS(SELECT 1 FROM lesson WHERE lesson_id=#{target} AND version IN (1, 2))
             """)
     boolean gameTarget(String target);
 
     @Select("""
             SELECT CASE #{step}
               WHEN 'step-listen' THEN EXISTS (SELECT 1 FROM lesson_lexeme WHERE lesson_id='animals-001'
-                AND lesson_version=1 AND lexeme_id=#{target})
+                AND lesson_version IN (1, 2) AND lexeme_id=#{target})
               WHEN 'step-recognize' THEN EXISTS (SELECT 1 FROM lesson_question WHERE lesson_id='animals-001'
-                AND lesson_version=1 AND question_id=#{target})
+                AND lesson_version IN (1, 2) AND question_id=#{target})
               ELSE false END
             """)
     boolean activityTarget(String step, String target);
@@ -133,7 +133,12 @@ public interface SyncMapper {
 
     @Select("""
             SELECT NOT EXISTS (SELECT 1 FROM lesson_step_sentence s WHERE s.lesson_id='animals-001'
-              AND s.lesson_version=1 AND s.step_id=#{step}
+              AND s.lesson_version=COALESCE(
+                (SELECT CAST(da.snapshot_json #>> '{lesson,version}' AS integer)
+                   FROM daily_assignment da
+                  WHERE da.child_id=#{child} AND da.learning_day=#{day}),
+                2)
+              AND s.step_id=#{step}
               AND NOT EXISTS (SELECT 1 FROM learning_event e WHERE e.child_id=#{child} AND e.learning_day=#{day}
                 AND e.step_id=s.step_id AND e.target_id=s.sentence_id))
             """)

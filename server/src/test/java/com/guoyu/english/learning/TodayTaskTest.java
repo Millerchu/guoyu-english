@@ -123,7 +123,7 @@ class TodayTaskTest {
         assertThat(frozen.get(1).path("activeFrom").asText()).isEqualTo("2026-11-05T16:00:00Z");
         assertThat(frozen.get(1).path("activeUntil").asText()).isEqualTo("2026-11-06T16:00:00Z");
         assertThat(first.path("lessonId").asText()).isEqualTo("animals-001");
-        assertThat(first.path("lessonVersion").asInt()).isEqualTo(1);
+        assertThat(first.path("lessonVersion").asInt()).isEqualTo(2);
         assertThat(first.path("learningDay").asText()).isEqualTo("2026-11-05");
         assertThat(first.path("requiredStepIds")).map(JsonNode::asText)
                 .containsExactly("step-listen", "step-speak", "step-recognize", "step-read", "step-game");

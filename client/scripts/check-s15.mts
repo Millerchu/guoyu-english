@@ -4,8 +4,8 @@ import { test, type TestContext } from "node:test";
 
 import { createContentPackApi, parseContentPackManifest, type ContentPackManifest } from "../src/api/content-packs.ts";
 import { ApiResponseError } from "../src/api/errors.ts";
-import { ANIMALS_LESSON_V1 } from "../src/learning/animals-lesson.ts";
-import { cachedFreePracticeMedia } from "../src/learning/free-practice.ts";
+import { ANIMALS_LESSON_V1, ANIMALS_LESSON_V2, findAnimalsLessonContent, listAnimalsMediaKeys, tokenizeSentenceForRead } from "../src/learning/animals-lesson.ts";
+import { cachedFreePracticeMedia, resolveCachedFreePractice } from "../src/learning/free-practice.ts";
 import { installContentPack, listInstalledContentPacks, openInstalledPackMedia } from "../src/media/content-pack-cache.ts";
 import { MEDIA_CACHE_NAME, releaseResolvedMediaUrls, resolveMediaUrl } from "../src/media/media-assets.ts";
 
@@ -275,4 +275,51 @@ test("独立练习只打开所请求的完整资源版本，离页可释放该�
     .find((pack) => pack.manifest.version === 1)!;
   storage.entries.get(oldPack.cacheName)?.delete("/media/" + IMAGE);
   assert.equal(await openInstalledPackMedia(manifest(1), storage.asCacheStorage()), null);
+});
+
+test("动物课 v2 神经语音包优先于 v1，且未下载 v2 时回退已安装的 v1 包", async (t) => {
+  const storage = setup(t);
+  assert.equal(findAnimalsLessonContent("animals-001", 2)?.version, 2);
+  assert.equal(findAnimalsLessonContent("animals-001", 1)?.version, 1);
+
+  const v2MediaKeys = new Set(listAnimalsMediaKeys(2));
+  for (const sentence of ANIMALS_LESSON_V2.sentences) {
+    for (const token of tokenizeSentenceForRead(sentence)) {
+      assert.ok(v2MediaKeys.has(token.audioKey));
+      assert.ok(token.audioKey.startsWith("audio/animals/v2/"));
+    }
+  }
+
+  const buildPackAssets = (lesson: typeof ANIMALS_LESSON_V1) =>
+    lesson.lexemes.flatMap((lexeme) => [
+      { path: lexeme.audioKey, mime: "audio/mpeg" },
+      { path: lexeme.imageKey, mime: "image/svg+xml" },
+    ]).map((asset) => ({
+      ...asset, size: Buffer.byteLength(asset.path), sha256: createHash("sha256").update(asset.path).digest("hex"),
+    }));
+
+  const v1Assets = buildPackAssets(ANIMALS_LESSON_V1);
+  const v1Map = new Map(v1Assets.map((a) => [a.path, a]));
+  await installContentPack({ ...manifest(1), version: 1, lessonVersion: 1, assets: v1Assets },
+    storage.asCacheStorage(),
+    async (input) => {
+      const asset = v1Map.get(String(input).slice("/media/".length))!;
+      return new Response(asset.path, { headers: { "Content-Type": asset.mime } });
+    });
+
+  const fallback = await resolveCachedFreePractice(storage.asCacheStorage());
+  assert.equal(fallback?.lesson.version, 1);
+
+  const v2Assets = buildPackAssets(ANIMALS_LESSON_V2);
+  const v2Map = new Map(v2Assets.map((a) => [a.path, a]));
+  await installContentPack({ ...manifest(2), version: 2, lessonVersion: 2, assets: v2Assets },
+    storage.asCacheStorage(),
+    async (input) => {
+      const asset = v2Map.get(String(input).slice("/media/".length))!;
+      return new Response(asset.path, { headers: { "Content-Type": asset.mime } });
+    });
+
+  const upgraded = await resolveCachedFreePractice(storage.asCacheStorage());
+  assert.equal(upgraded?.lesson.version, 2);
+  assert.ok(upgraded?.media.has("audio/animals/v2/cat-v2.mp3"));
 });

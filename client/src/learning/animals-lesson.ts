@@ -187,6 +187,37 @@ export const ANIMALS_LESSON_V1: AnimalsLessonContent = {
   questions: QUESTION_LIST,
 };
 
+const LEXEME_LIST_V2: readonly AnimalLexeme[] = LEXEME_LIST.map((item) => ({
+  ...item,
+  audioKey: item.audioKey.replace(/^audio\/animals\/(.+)-v1\.mp3$/, "audio/animals/v2/$1-v2.mp3"),
+}));
+
+const LEXEME_V2_BY_ID: Readonly<Record<string, AnimalLexeme>> = Object.fromEntries(
+  LEXEME_LIST_V2.map((item) => [item.lexemeId, item]),
+);
+
+const SENTENCE_LIST_V2: readonly AnimalSentence[] = SENTENCE_LIST.map((item) => ({
+  ...item,
+  audioKey: item.audioKey.replace(/^audio\/animals\/(.+)-v1\.mp3$/, "audio/animals/v2/$1-v2.mp3"),
+}));
+
+const QUESTION_LIST_V2: readonly RecognizeQuestion[] = QUESTION_LIST.map((item) => ({
+  ...item,
+  audioKey: LEXEME_V2_BY_ID[item.correctLexemeId]?.audioKey ?? item.audioKey,
+}));
+
+/**
+ * 动物课 animals-001 v2（Kokoro-82M 神经网络慢速示范音）。
+ * 保持与 v1 相同的词条、句子、题目和选项结构。
+ */
+export const ANIMALS_LESSON_V2: AnimalsLessonContent = {
+  ...ANIMALS_LESSON_V1,
+  version: 2,
+  lexemes: LEXEME_LIST_V2,
+  sentences: SENTENCE_LIST_V2,
+  questions: QUESTION_LIST_V2,
+};
+
 export const FULL_COURSE_REQUIRED_STEP_IDS: readonly LearningStepId[] = [
   "step-listen",
   "step-speak",
@@ -214,11 +245,12 @@ const READ_WORD_LEXEME_ALIAS: Readonly<Record<string, string>> = {
 };
 
 export function tokenizeSentenceForRead(sentence: AnimalSentence): readonly ReadWordToken[] {
+  const version = sentence.audioKey.startsWith("audio/animals/v2/") ? 2 : 1;
   const parts = sentence.textEn.trim().split(/\s+/).filter((part) => part.length > 0);
   return parts.map((part, index) => {
     const normalized = part.toLowerCase().replace(/^[^a-z']+|[^a-z']+$/g, "");
     const lexemeId = READ_WORD_LEXEME_ALIAS[normalized];
-    const lexeme = lexemeId ? getLexemeById(lexemeId) : null;
+    const lexeme = lexemeId ? getLexemeById(lexemeId, version) : null;
     return {
       key: `${sentence.sentenceId}:${index}:${part}`,
       displayText: part,
@@ -262,23 +294,28 @@ export function buildCourseGameBoard(lesson: AnimalsLessonContent): CourseGameBo
 }
 
 export function findAnimalsLessonContent(lessonId: string, version: number): AnimalsLessonContent | null {
+  if (lessonId === ANIMALS_LESSON_V2.lessonId && version === ANIMALS_LESSON_V2.version) {
+    return ANIMALS_LESSON_V2;
+  }
   if (lessonId === ANIMALS_LESSON_V1.lessonId && version === ANIMALS_LESSON_V1.version) {
     return ANIMALS_LESSON_V1;
   }
   return null;
 }
 
-export function getLexemeById(lexemeId: string): AnimalLexeme | null {
-  return LEXEME_BY_ID[lexemeId] ?? null;
+export function getLexemeById(lexemeId: string, version = 1): AnimalLexeme | null {
+  const map = version === 2 ? LEXEME_V2_BY_ID : LEXEME_BY_ID;
+  return map[lexemeId] ?? null;
 }
 
-export function listAnimalsMediaKeys(): readonly string[] {
+export function listAnimalsMediaKeys(version = 1): readonly string[] {
+  const lesson = version === 2 ? ANIMALS_LESSON_V2 : ANIMALS_LESSON_V1;
   const keys = new Set<string>();
-  for (const lexeme of ANIMALS_LESSON_V1.lexemes) {
+  for (const lexeme of lesson.lexemes) {
     keys.add(lexeme.imageKey);
     keys.add(lexeme.audioKey);
   }
-  for (const sentence of ANIMALS_LESSON_V1.sentences) {
+  for (const sentence of lesson.sentences) {
     keys.add(sentence.audioKey);
   }
   return Array.from(keys);

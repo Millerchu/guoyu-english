@@ -197,7 +197,7 @@ class ColorsThemeIntegrationTest {
         assertThat(steps.get(3).path("required").asBoolean()).isFalse();
         assertThat(textList(steps.get(3).path("sentenceIds"))).containsExactlyElementsOf(SENTENCE_IDS);
 
-        ResponseEntity<String> missingVersion = http.getForEntity("/api/v1/lessons/colors-001?version=2", String.class);
+        ResponseEntity<String> missingVersion = http.getForEntity("/api/v1/lessons/colors-001?version=3", String.class);
         assertThat(missingVersion.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(objectMapper.readTree(missingVersion.getBody()).path("code").asText())
                 .isEqualTo("INVALID_ARGUMENT");
@@ -238,7 +238,7 @@ class ColorsThemeIntegrationTest {
 
         JsonNode today = authorizedData(TODAY + "?childId=" + childId);
         assertThat(today.path("lessonId").asText()).isEqualTo("animals-001");
-        assertThat(today.path("lessonVersion").asInt()).isEqualTo(1);
+        assertThat(today.path("lessonVersion").asInt()).isEqualTo(2);
         assertThat(today.path("requiredStepIds")).map(JsonNode::asText)
                 .containsExactly("step-listen", "step-speak", "step-recognize", "step-read", "step-game");
     }

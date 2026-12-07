@@ -4,6 +4,7 @@ import type { LearningStepId } from "./types";
 
 export const ANIMALS_LESSON_ID = "animals-001";
 export const ANIMALS_LESSON_VERSION = 1;
+export const ANIMALS_LESSON_SUPPORTED_VERSIONS: readonly number[] = [1, 2];
 
 export const ANIMALS_LESSON_STEPS: readonly LearningStepId[] = [
   "step-listen",
@@ -13,17 +14,19 @@ export const ANIMALS_LESSON_STEPS: readonly LearningStepId[] = [
 ];
 
 export async function seedContractLessons(db: LocalDatabase): Promise<void> {
-  const lessonKey = lessonKeyOf(ANIMALS_LESSON_ID, ANIMALS_LESSON_VERSION);
   await db.transaction("readwrite", async (tx) => {
-    const existing = await tx.get("lesson", lessonKey);
-    if (existing) {
-      return;
+    for (const version of ANIMALS_LESSON_SUPPORTED_VERSIONS) {
+      const lessonKey = lessonKeyOf(ANIMALS_LESSON_ID, version);
+      const existing = await tx.get("lesson", lessonKey);
+      if (existing) {
+        continue;
+      }
+      await tx.put("lesson", {
+        lessonKey,
+        lessonId: ANIMALS_LESSON_ID,
+        version,
+        stepsJson: JSON.stringify(ANIMALS_LESSON_STEPS),
+      });
     }
-    await tx.put("lesson", {
-      lessonKey,
-      lessonId: ANIMALS_LESSON_ID,
-      version: ANIMALS_LESSON_VERSION,
-      stepsJson: JSON.stringify(ANIMALS_LESSON_STEPS),
-    });
   });
 }

@@ -118,7 +118,7 @@ export const useConnectionStore = defineStore("connection", () => {
       if (!pack) return;
       const manifest = await api.manifest(pack);
       const paths = new Set(manifest.assets.map((asset) => asset.path));
-      if (!listAnimalsMediaKeys().every((path) => paths.has(path))) return;
+      if (!listAnimalsMediaKeys(task.lessonVersion).every((path) => paths.has(path))) return;
       // #ifdef APP-PLUS
       await cache.install(manifest, origin);
       // #endif

@@ -90,4 +90,4 @@ S21 提供每日备份脚本。数据库、公开课程媒体和已授权私有�
 
 S22 支持从 S21 备份[恢复到新项目](backup/README.md#s22-恢复到独立项目)。从 S23 之前的备份升级后，将当前发布的 `media-samples/book/little-cat-finds-home/v1/` 素材投放到目标媒体根目录的同名相对路径，保留备份引用的各历史版本。
 
-升级至 S24 时，把 `media-samples/phonics/animals/v1/` 的 MP3 放入 `MEDIA_HOST_DIR` 下的 `phonics/animals/v1/`，并保留现有 `audio/animals/` 和 `image/animals/`。H5 校验的是发布文件的原始字节，复制动物 SVG 时需保留 LF 换行。
+升级至 S24 时，把 `media-samples/phonics/animals/v1/` 的 MP3 放入 `MEDIA_HOST_DIR` 下的 `phonics/animals/v1/`，并保留现有 `audio/animals/` 和 `image/animals/`。升级至 `V13`（v2 神经语音包）时，将 `audio/animals/v2/`、`audio/colors/v2/`、`audio/numbers/v2/`、`book/little-cat-finds-home/v2/`、`phonics/animals/v2/` 一并增量同步至 `MEDIA_HOST_DIR` 对应相对路径，不得删除已有 `v1` 文件。H5 校验的是发布文件的原始字节，复制动物 SVG 时需保留 LF 换行。

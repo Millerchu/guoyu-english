@@ -86,7 +86,7 @@ class PhonicsPracticeTest {
 
         JsonNode practice = data(get(PHONICS + query, token));
         assertThat(practice.path("packId").asText()).isEqualTo("phonics-001");
-        assertThat(practice.path("version").asInt()).isEqualTo(1);
+        assertThat(practice.path("version").asInt()).isEqualTo(2);
         JsonNode items = practice.path("items");
         assertThat(items).map(item -> item.path("letter").asText()).containsExactly("C", "D", "B", "F", "R", "T");
         assertThat(items).map(item -> item.path("phoneme").asText())
@@ -127,7 +127,7 @@ class PhonicsPracticeTest {
         Set<String> requiredPaths = new HashSet<>();
         for (JsonNode item : practice.path("items")) {
             assertThat(requiredPaths.add(item.path("audio").asText())).isTrue();
-            assertThat(item.path("audio").asText()).startsWith("phonics/animals/v1/").endsWith(".mp3");
+            assertThat(item.path("audio").asText()).startsWith("phonics/animals/v2/").endsWith(".mp3");
             JsonNode options = item.path("options");
             assertThat(options).hasSize(3);
             assertThat(options).map(option -> option.path("optionId").asText())
