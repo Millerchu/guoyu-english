@@ -98,7 +98,7 @@ H5 校验本版完整文件后可离线练习。S24 的作答与进度保存在�
 | POST `/sync/push` | `schemaVersion: 2`、`streamEpoch`、`events`，最多 100 条且 UTF-8 正文不超过 256 KiB | `streamEpoch`、逐条 `results` |
 | GET `/sync/pull` | `childId`、`streamEpoch`、`cursor`（首次用 `0`）、`limit`（1–500，服务端单页最多 20 条） | `streamEpoch`、`changes`、字符串 `nextCursor`、`hasMore` |
 
-事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType`、`stepId`，以及按事件类型填写的 `targetId`、`context`、`reason` 或 `payload`。听、说和读使用 `STEP_FINISHED`，分别传 `lexemeId` 或 `sentenceId`。已发行的规则 v1/v2 冻结任务仍接收原 `step-recognize` 完成事件。更早、没有快照且已经结束的学习日继续兼容原有同步。课程小游戏使用 `GAME_FINISHED`、`stepId=step-game`、`targetId=animals-001`、`context=COURSE`。重试保持事件 ID、儿童、时间、类型、上下文和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
+事件包含 UUID `eventId`、数值 `childId`、UTC ISO-8601 `occurredAt`、`eventType`、`stepId`，以及按事件类型填写的 `targetId`、`context`、`reason` 或 `payload`。听、说和读使用 `STEP_FINISHED`，分别传 `lexemeId` 或 `sentenceId`。已发行的规则 v1/v2 冻结任务仍接收原 `step-recognize` 完成事件。更早、没有快照且已经结束的学习日继续兼容原有同步。课程小游戏使用 `GAME_FINISHED`、`stepId=step-game`、`context=COURSE`。`targetId` 须等于该儿童在事件所属上海学习日的冻结课节 ID（目前为 `animals-001`），且必做步骤包含 `step-game`。错课、无快照或旧三步任务的新游戏事件逐条返回 `REJECTED / INVALID_ARGUMENT`，不记进度或奖励。相同已结算事件沿用原幂等回执。重试保持事件 ID、儿童、时间、类型、上下文和载荷。服务端按动作发生时间计算上海学习日，对新事件检查过去 30 天和未来 5 分钟窗口。缺少儿童或发生时间的历史本地事件保留在端侧。
 
 `STEP_SKIPPED` 仅用于 `step-speak`。`targetId` 必须是本课句子 ID，`reason` 必须是 `MIC_PERMISSION_DENIED` 或 `MIC_UNAVAILABLE`，`context` 可缺省或填 `COURSE`。违反这组条件的事件逐条以 `INVALID_ARGUMENT` 拒绝。客户端在录音不可用且当前句示范自然结束后提供显式跳过。该句计入必做进度，`ACCEPTED` 和 `DUPLICATE` 的 `grantOutcomes` 均为空数组。补录另写 `STEP_FINISHED`，同一儿童、学习日、句子最多确认一颗 `SPEAK_STAR`。重复提交同一个跳过事件时，修改事件类型或原因会被拒绝。
 

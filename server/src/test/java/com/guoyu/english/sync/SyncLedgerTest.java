@@ -229,6 +229,12 @@ class SyncLedgerTest {
                 .isEqualTo("REJECTED");
         assertThat(countForChild("star_ledger", fiveStepChild)).isEqualTo(10);
 
+        for (String otherLesson : List.of("colors-001", "numbers-001")) {
+            assertCourseGameRejected(first, epoch, fiveStepChild, now, otherLesson);
+        }
+        assertCourseGameRejected(first, epoch, fiveStepChild, now.minusSeconds(86400), "animals-001");
+        assertCourseGameRejected(first, epoch, legacyChild, now, "animals-001");
+
         // 4. 合法 COURSE 小游戏发 1 星并完成五步打卡贴纸，重放或跨设备重玩不重复发奖
         PushEvent gameEvent = event(fiveStepChild, now, "GAME_FINISHED", "step-game", "animals-001", "COURSE");
         JsonNode gameAck = push(first, epoch, gameEvent).at("/data/results/0");
@@ -295,6 +301,7 @@ class SyncLedgerTest {
                 Timestamps.offset(now),
                 json.writeValueAsString(legacySnapshot));
 
+        assertCourseGameRejected(first, epoch, legacyChild, now, "animals-001");
         push(first, epoch, event(legacyChild, now, "step-listen", null));
         for (String sentence : sentences) {
             push(first, epoch, event(legacyChild, now, "step-speak", sentence));
@@ -585,6 +592,18 @@ class SyncLedgerTest {
         writer.get(10, TimeUnit.SECONDS);
         assertThat(later.get(10, TimeUnit.SECONDS).status()).isEqualTo("ACCEPTED");
         assertThat(read(path, first, 200).at("/data/changes").size()).isEqualTo(2);
+    }
+
+    private void assertCourseGameRejected(String token, String epoch, long child, Instant time, String lesson)
+            throws Exception {
+        List<String> tables = List.of("learning_event", "daily_step_progress", "star_ledger",
+                "daily_checkin", "badge_award", "sync_change_log");
+        List<Integer> before = tables.stream().map(table -> countForChild(table, child)).toList();
+        JsonNode ack = push(token, epoch, event(child, time, "GAME_FINISHED", "step-game", lesson, "COURSE"))
+                .at("/data/results/0");
+        assertThat(ack.path("status").asText()).isEqualTo("REJECTED");
+        assertThat(ack.path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+        assertThat(tables.stream().map(table -> countForChild(table, child)).toList()).isEqualTo(before);
     }
 
     private int count(String table) {

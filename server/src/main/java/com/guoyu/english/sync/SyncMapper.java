@@ -116,6 +116,16 @@ public interface SyncMapper {
     boolean gameTarget(String target);
 
     @Select("""
+            SELECT EXISTS (
+                SELECT 1 FROM daily_assignment
+                WHERE child_id = #{child} AND learning_day = #{day}
+                  AND snapshot_json #>> '{lesson,lessonId}' = #{target}
+                  AND required_step_ids @> '["step-game"]'::jsonb
+            )
+            """)
+    boolean assignedGameTarget(long child, LocalDate day, String target);
+
+    @Select("""
             SELECT CASE #{step}
               WHEN 'step-listen' THEN EXISTS (SELECT 1 FROM lesson_lexeme WHERE lesson_id='animals-001'
                 AND lesson_version IN (1, 2) AND lexeme_id=#{target})

@@ -171,7 +171,7 @@ public class SyncService {
             }
         }
         if (BOOK_PAGE_READ.equals(event.eventType())
-                ? !books.validItem(event.bookRead(), occurred) : !isValidTarget(event)) {
+                ? !books.validItem(event.bookRead(), occurred) : !isValidTarget(event, day)) {
             return reject(rawId, "INVALID_ARGUMENT");
         }
         if (mapper.insertEvent(id, child, device.getDeviceId(), day, occurred.atOffset(ZoneOffset.UTC),
@@ -373,14 +373,16 @@ public class SyncService {
         return Digests.sha256Hex(event.reason() == null ? typed : typed + "|" + event.reason().name());
     }
 
-    private boolean isValidTarget(PushEvent event) {
+    private boolean isValidTarget(PushEvent event, LocalDate day) {
         String stepId = event.stepId();
         String targetId = event.targetId();
         if (STEP_SPEAK.equals(stepId) || "step-read".equals(stepId)) {
             return targetId != null && mapper.sentenceTarget(stepId, targetId);
         }
         if (STEP_GAME.equals(stepId)) {
-            return targetId != null && mapper.gameTarget(targetId);
+            return targetId != null && (PRACTICE_FINISHED.equals(event.eventType())
+                    ? mapper.gameTarget(targetId)
+                    : mapper.assignedGameTarget(event.childId(), day, targetId));
         }
         return targetId == null || mapper.activityTarget(stepId, targetId);
     }

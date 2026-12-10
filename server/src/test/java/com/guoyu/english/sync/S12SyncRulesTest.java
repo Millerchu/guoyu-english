@@ -82,8 +82,9 @@ class S12SyncRulesTest {
                             return 5L;
                         case "sentenceTarget":
                             return "step-read".equals(args[0]) && "sent-i-see-a-cat".equals(args[1]);
-                        case "gameTarget":
-                            return "animals-001".equals(args[0]);
+                        case "assignedGameTarget":
+                            return Long.valueOf(childId).equals(args[0]) && LocalDate.of(2026, 12, 1).equals(args[1])
+                                    && "animals-001".equals(args[2]);
                         case "insertEvent": {
                             UUID id = (UUID) args[0];
                             if (storedHashes.containsKey(id)) {
