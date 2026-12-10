@@ -135,7 +135,7 @@ public class RecordingService {
         requireSameContent(existing, upload.sha256());
         try {
             if (existing != null && existing.state() == RecordingState.READY
-                    && files.hasAudio(id, existing.storageKey(), existing.sizeBytes())) {
+                    && files.readVerifiedAudio(id, existing.storageKey(), existing.sizeBytes(), existing.sha256()) != null) {
                 return false;
             }
             files.publish(id, staged);
@@ -156,7 +156,7 @@ public class RecordingService {
                 return null;
             }
             try {
-                byte[] bytes = files.readAudio(id, row.storageKey(), row.sizeBytes());
+                byte[] bytes = files.readVerifiedAudio(id, row.storageKey(), row.sizeBytes(), row.sha256());
                 if (bytes == null) {
                     recordings.markMissing(id);
                     return null;

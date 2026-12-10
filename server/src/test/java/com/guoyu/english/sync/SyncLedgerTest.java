@@ -135,7 +135,10 @@ class SyncLedgerTest {
         } while (page.get("hasMore").asBoolean());
         assertThat(seen).isEqualTo(count("sync_change_log"));
         assertThat(read(path + cursor, first, 200).at("/data/changes").size()).isZero();
-        read("/pull?streamEpoch=" + epoch + "&childId=" + other, first, 401);
+        JsonNode denied = read("/pull?streamEpoch=" + epoch + "&childId=" + other, first, 400);
+        assertThat(denied.path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+        assertThat(denied.path("data").isNull()).isTrue();
+        read(path + "0", first, 200);
         read("/pull?streamEpoch=stale&childId=" + child, first, 409);
         assertThat(push(first, epoch, event(child,time.minusSeconds(31L*86400),"step-listen",null))
                 .at("/data/results/0/code").asText()).isEqualTo("EVENT_TOO_OLD");
@@ -156,7 +159,7 @@ class SyncLedgerTest {
         verifyItemProgress(first, epoch, child, time.minusSeconds(86400));
         verifyCommitOrder(first, second, epoch, child);
         db.update("update client_device set revoked=true");
-        read(path + "0", first, 401);
+        assertThat(read(path + "0", first, 401).path("code").asText()).isEqualTo("DEVICE_REVOKED");
     }
 
     @Test

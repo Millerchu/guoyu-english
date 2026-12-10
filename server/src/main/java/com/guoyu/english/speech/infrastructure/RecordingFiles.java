@@ -11,7 +11,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
+import java.util.regex.Pattern;
+
+import com.guoyu.english.common.security.Digests;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -21,6 +25,8 @@ import com.guoyu.english.speech.domain.RecordingTombstone;
 @Component
 public class RecordingFiles {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RecordingFiles.class);
+    private static final Pattern STORED_ID = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final String AUDIO_SUFFIX = ".audio";
     private static final String TOMBSTONE_SUFFIX = ".deleted";
     private final Path audioRoot;
@@ -62,21 +68,13 @@ public class RecordingFiles {
         return id + AUDIO_SUFFIX;
     }
 
-    public boolean hasAudio(UUID id, String key, int size) throws IOException {
-        try {
-            return key(id).equals(key) && size == Files.size(audioRoot.resolve(key));
-        } catch (NoSuchFileException ex) {
-            return false;
-        }
-    }
-
-    public byte[] readAudio(UUID id, String key, int size) throws IOException {
+    public byte[] readVerifiedAudio(UUID id, String key, int size, String sha256) throws IOException {
         if (!key(id).equals(key)) {
             return null;
         }
         try (var input = Files.newInputStream(audioRoot.resolve(key))) {
             byte[] bytes = input.readNBytes(size + 1);
-            return bytes.length == size ? bytes : null;
+            return bytes.length == size && Digests.sha256Hex(bytes).equals(sha256) ? bytes : null;
         } catch (NoSuchFileException ex) {
             return null;
         }
@@ -154,11 +152,16 @@ public class RecordingFiles {
         if (Files.notExists(directory)) {
             return;
         }
-        try (Stream<Path> files = Files.list(directory)) {
-            files.map(file -> file.getFileName().toString())
-                    .filter(name -> name.length() == 36 + suffix.length() && name.endsWith(suffix))
-                    .map(name -> UUID.fromString(name.substring(0, 36)))
-                    .forEach(operation);
+        try (var files = Files.newDirectoryStream(directory, "*" + suffix)) {
+            for (Path file : files) {
+                String name = file.getFileName().toString();
+                String rawId = name.substring(0, name.length() - suffix.length());
+                if (STORED_ID.matcher(rawId).matches()) {
+                    operation.accept(UUID.fromString(rawId));
+                } else {
+                    LOG.warn("录音维护跳过名称无效的 {} 文件", suffix);
+                }
+            }
         }
     }
 

@@ -21,6 +21,8 @@
 | GET `/home/today?childId=` | 设备令牌，须绑定该儿童 | `taskId`、`lessonId`、`lessonVersion`、`learningDay`、`requiredStepIds`、`snapshotHash`、`snapshot`，以及初始 `stepProgress`、`confirmedStars`、`stickerGranted` |
 | GET `/learning/assignments?childId=&from=&days=` | 设备令牌，须绑定该儿童。`from` 默认今日，格式为 `YYYY-MM-DD`。`days` 默认 7，范围为 1–7 | `issuedThrough` 和按学习日升序排列的 `assignments` |
 
+两个不同的有效配对码同时首次绑定同一设备时，只允许一个成功。另一个请求返回 400 `INVALID_ARGUMENT`，其配对码仍可在有效期内使用，已成功的设备绑定保持不变。
+
 建档在同一事务写入档案、今日起七天的任务和幂等记录。相同键和载荷重试返回当前档案与最初七个学习日的已发行任务。旧档案的建档重试只读已有任务。
 
 任务发行、首页和同步按 `Asia/Shanghai` 计算学习日。首次领取或窗口用尽时，服务端补齐今日起七天。首页在已发行窗口内读取当天任务。批量领取的范围须落在今日至未来第六天内，服务端按需补齐截至请求末日的缺失任务。
@@ -90,7 +92,7 @@ H5 校验本版完整文件后可离线练习。S24 的作答与进度保存在�
 
 ## 同步
 
-以下接口使用有效设备令牌。Push 逐条校验儿童绑定，Pull 校验指定儿童。应用先取得代次，再 Push 本设备绑定儿童的待处理事件，然后领取今日任务并 Pull 当前儿童的变更。
+以下接口使用有效设备令牌。Push 逐条校验儿童绑定，Pull 校验指定儿童。有效设备 Pull 未绑定或不存在的儿童时返回 400 `INVALID_ARGUMENT`，不返回儿童数据，客户端保留配对。失效或已撤销的设备令牌仍返回 401 `DEVICE_REVOKED`。应用先取得代次，再 Push 本设备绑定儿童的待处理事件，然后领取今日任务并 Pull 当前儿童的变更。
 
 | 方法与路径 | 请求 | 成功响应的 `data` |
 | --- | --- | --- |
@@ -163,7 +165,7 @@ Pull 条目包含递增 `seq`、`resource`、`operation`（`UPSERT` 或 `DELETE`
 
 每次新录制使用新的 UUID。允许录音文件先于学习事件抵达。录音单文件最多 5 MiB、30 秒，multipart 请求上限 6 MiB。服务端验证 SHA-256、容器、音轨及实际时长，支持 `audio/mp4`（AAC）、`audio/aac`、`audio/webm`（Opus）和 `audio/ogg`（Opus）。上传、关闭和删除与学习进度、打卡、奖励独立。关闭后拒绝新上传，已存文件仍可鉴权读取或由家长删除。服务端每日上海时间 03:00 清理满 30 天的录音。
 
-同步关闭或身份未授权对应儿童返回 403 `FORBIDDEN`，无效或撤销的设备令牌返回 401 `DEVICE_REVOKED`。同 ID 内容冲突返回 409 `EVENT_CONFLICT`。哈希或参数错误返回 400 `INVALID_ARGUMENT`，尺寸或时长超限返回 413 `RECORDING_TOO_LARGE`，不支持或伪装的容器或音轨返回 415 `UNSUPPORTED_MEDIA_TYPE`。无记录或文件缺失返回 404 `RECORDING_MISSING`。已写入墓碑的 ID 在原授权范围内读取或上传时始终返回 410 `RECORDING_DELETED`。客户端收到 410 后终止该 ID 的上传。
+同步关闭或身份未授权对应儿童返回 403 `FORBIDDEN`，无效或撤销的设备令牌返回 401 `DEVICE_REVOKED`。同 ID 内容冲突返回 409 `EVENT_CONFLICT`。哈希或参数错误返回 400 `INVALID_ARGUMENT`，尺寸或时长超限返回 413 `RECORDING_TOO_LARGE`，不支持或伪装的容器或音轨返回 415 `UNSUPPORTED_MEDIA_TYPE`。无记录、文件缺失或已存音频与登记的长度或 SHA-256 不符时，读取返回 404 `RECORDING_MISSING`。允许上传时，同 ID、同原始哈希的有效重传可修复损坏文件。已写入墓碑的 ID 在原授权范围内读取或上传时始终返回 410 `RECORDING_DELETED`。客户端收到 410 后终止该 ID 的上传。
 
 删除先持久化独立控制卷的墓碑，再更新数据库和 Pull，最后清理录音文件。数据库投影或文件清理发生故障时由后台补齐，已持久化的墓碑继续阻止播放和上传。S20 提供服务端接口，现有 H5 和 Android 学习页面仍沿用设备本地回放。
 

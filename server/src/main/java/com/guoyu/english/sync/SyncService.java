@@ -72,7 +72,9 @@ public class SyncService {
 
     private void authorize(DevicePrincipal device, long child) {
         if (mapper.boundDevice(device.getDeviceId(), device.getFamilyId(), child) == null) {
-            throw new ApiException(ApiCode.DEVICE_REVOKED, "DEVICE_REVOKED");
+            ApiCode code = mapper.activeDevice(device.getDeviceId()) == null
+                    ? ApiCode.DEVICE_REVOKED : ApiCode.INVALID_ARGUMENT;
+            throw new ApiException(code, code.name());
         }
     }
 

@@ -28,9 +28,9 @@ public interface ClientDeviceMapper {
                 #{tokenHash},
                 #{revoked},
                 CAST(#{createdAt} AS timestamptz)
-            )
+            ) ON CONFLICT (device_id) DO NOTHING
             """)
-    int insert(ClientDeviceRow row);
+    int insertIfAbsent(ClientDeviceRow row);
 
     @Select("""
             SELECT device_id, family_id, platform, display_name, token_hash, revoked, revoked_at, created_at

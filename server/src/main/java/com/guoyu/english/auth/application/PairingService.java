@@ -155,7 +155,9 @@ public class PairingService {
             created.setTokenHash(Digests.sha256Hex(token));
             created.setRevoked(false);
             created.setCreatedAt(Timestamps.offset(now));
-            clientDeviceMapper.insert(created);
+            if (clientDeviceMapper.insertIfAbsent(created) == 0) {
+                throw invalid();
+            }
         } else {
             ClientDeviceRow rebound = new ClientDeviceRow();
             rebound.setDeviceId(deviceId);

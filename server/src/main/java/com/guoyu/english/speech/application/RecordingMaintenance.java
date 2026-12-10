@@ -45,10 +45,22 @@ public class RecordingMaintenance {
     }
 
     @Scheduled(initialDelay = 60_000, fixedDelay = 300_000)
-    public void reconcile() throws IOException {
-        files.forEachControlTombstone(id -> safely(id, service::reconcileTombstone));
-        files.forEachStoredRecording(id -> safely(id, service::reconcileAudio));
-        files.cleanStaging(clock.now().minus(1, ChronoUnit.HOURS));
+    public void reconcile() {
+        try {
+            files.forEachControlTombstone(id -> safely(id, service::reconcileTombstone));
+        } catch (IOException | RuntimeException ex) {
+            LOG.warn("录音删除标记扫描失败，将重试", ex);
+        }
+        try {
+            files.forEachStoredRecording(id -> safely(id, service::reconcileAudio));
+        } catch (IOException | RuntimeException ex) {
+            LOG.warn("录音数据目录扫描失败，将重试", ex);
+        }
+        try {
+            files.cleanStaging(clock.now().minus(1, ChronoUnit.HOURS));
+        } catch (IOException | RuntimeException ex) {
+            LOG.warn("录音暂存目录清理失败，将重试", ex);
+        }
     }
 
     private void safely(UUID id, Consumer<UUID> action) {

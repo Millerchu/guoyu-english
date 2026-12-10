@@ -184,6 +184,29 @@ class RecordingIntegrationTest {
     }
 
     @Test
+    void verifiedRetryRestoresCorruptAudioWithOrWithoutAnInterveningRead() throws Exception {
+        setEnabled(true);
+        UUID id = UUID.randomUUID();
+        String hash = Digests.sha256Hex(AUDIO);
+        Path stored = privateStorage.resolve("audio-volume/audio").resolve(files.key(id));
+        upload(id, childId, AUDIO, hash, 100).andExpect(status().isCreated());
+        for (boolean readFirst : List.of(false, true)) {
+            byte[] damaged = AUDIO.clone();
+            damaged[0] ^= 1;
+            Files.write(stored, damaged);
+            if (readFirst) {
+                http.perform(get(path(id, childId)).header(HttpHeaders.AUTHORIZATION, bearer(device)))
+                        .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("RECORDING_MISSING"));
+                assertThat(state(id)).containsExactly("MISSING");
+            }
+            upload(id, childId, AUDIO, hash, 100).andExpect(status().isOk());
+            http.perform(get(path(id, childId)).header(HttpHeaders.AUTHORIZATION, bearer(device)))
+                    .andExpect(status().isOk()).andExpect(content().bytes(AUDIO));
+        }
+        assertThat(changeCount(id)).isEqualTo(3);
+    }
+
+    @Test
     void validatesHashDurationAndMissingFile() throws Exception {
         setEnabled(true);
         UUID id = UUID.randomUUID();
