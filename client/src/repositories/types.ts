@@ -59,6 +59,7 @@ export interface LearningAction {
   readonly childId: number;
   readonly occurredAt: string;
   readonly eventId: string;
+  readonly streamEpoch?: string;
   readonly eventType?: LearningEventType;
   readonly stepId: EventStepId;
   readonly targetId?: string;
@@ -112,7 +113,7 @@ export interface LessonSnapshot {
 export interface LearningRepository {
   saveLearningAction(action: LearningAction): Promise<void>;
   listOutbox(limit: number, childIds?: readonly number[]): Promise<readonly OutboxEntry[]>;
-  ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string): Promise<void>;
+  ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string, streamEpoch?: string): Promise<void>;
   savePullPage(changes: readonly SyncChange[], nextCursor: string, scope?: string): Promise<void>;
   getLesson(lessonId: string, version: number): Promise<LessonSnapshot>;
 }
@@ -139,7 +140,8 @@ export interface RewardActivity {
 }
 
 export interface ConnectedLearningRepository extends LearningRepository {
-  holdBeforeRecovery(): Promise<void>;
+  countPendingOutbox(): Promise<number>;
+  holdBeforeRecovery(nextEpoch?: string): Promise<void>;
   listReplayEntries(childIds: readonly number[], epoch: string): Promise<readonly ReplayEntry[]>;
   resolveReplay(eventId: string, epoch: string, receipt?: string): Promise<void>;
   readBookProgress(child: number, epoch: string, book: string, version: number, cycle?: string):

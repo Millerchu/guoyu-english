@@ -22,6 +22,8 @@ import { createUuidV4, shanghaiLearningDay } from "./uuid";
 const OUTBOX_RESTORE_LIMIT = 500;
 const SERVER_GRADED_RECOGNIZE = 3;
 
+type SessionTask = PreparedTodayTask & { readonly streamEpoch?: string };
+
 export interface StepProgressSummary {
   readonly stepId: LearningStepId;
   readonly completedTargetIds: readonly string[];
@@ -30,7 +32,7 @@ export interface StepProgressSummary {
 }
 
 export interface LessonProgressState {
-  readonly task: PreparedTodayTask;
+  readonly task: SessionTask;
   readonly lesson: AnimalsLessonContent;
   readonly lessonSnapshot: LessonSnapshot;
   readonly listenCompletedIds: readonly string[];
@@ -59,13 +61,13 @@ export type SaveActionOutcome =
 export interface LearningFlowControllerOptions {
   readonly repository: LearningRepository & Partial<Pick<ConnectedLearningRepository, "readTaskActivity">>;
   readonly taskStorage?: KeyValueStorage | null;
-  readonly getTask?: () => (PreparedTodayTask & { readonly streamEpoch?: string }) | null;
+  readonly getTask?: () => SessionTask | null;
   readonly now?: () => Date;
   readonly createEventId?: () => string;
 }
 
 export function deriveLessonProgress(
-  task: PreparedTodayTask,
+  task: SessionTask,
   lesson: AnimalsLessonContent,
   lessonSnapshot: LessonSnapshot,
   outboxEntries: readonly OutboxEntry[],
@@ -237,12 +239,19 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
   const createEventId = options.createEventId ?? createUuidV4;
   const retryDrafts = new Map<string, LearningAction>();
 
-  function draftKey(childId: number, stepId: LearningStepId, targetId: string): string {
-    return `${childId}:${stepId}:${targetId}`;
+  function draftKey(task: SessionTask, stepId: LearningStepId, targetId: string): string {
+    return JSON.stringify([task.streamEpoch, task.taskId, task.childId, task.learningDay, stepId, targetId]);
+  }
+
+  function isCurrentTask(task: SessionTask): boolean {
+    if (!options.getTask) return true;
+    const current = options.getTask();
+    return !!current && current.taskId === task.taskId && current.childId === task.childId
+      && current.streamEpoch === task.streamEpoch && current.learningDay === task.learningDay;
   }
 
   async function loadProgress(): Promise<LessonProgressState | null> {
-    const task = options.getTask
+    const task: SessionTask | null = options.getTask
       ? options.getTask()
       : readPreparedTodayTask(taskStorage);
     if (!task) {
@@ -254,12 +263,11 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
     }
     const lessonSnapshot = await repository.getLesson(task.lessonId, task.lessonVersion);
     if (repository.readTaskActivity) {
-      const activity = await repository.readTaskActivity(task.childId, task.learningDay,
-        "streamEpoch" in task && typeof task.streamEpoch === "string" ? task.streamEpoch : undefined);
-      return deriveLessonProgress(task, content, lessonSnapshot, [], activity);
+      const activity = await repository.readTaskActivity(task.childId, task.learningDay, task.streamEpoch);
+      return isCurrentTask(task) ? deriveLessonProgress(task, content, lessonSnapshot, [], activity) : null;
     }
     const outbox = await repository.listOutbox(OUTBOX_RESTORE_LIMIT);
-    return deriveLessonProgress(task, content, lessonSnapshot, outbox);
+    return isCurrentTask(task) ? deriveLessonProgress(task, content, lessonSnapshot, outbox) : null;
   }
 
   async function persistAction(action: LearningAction, key: string): Promise<SaveActionOutcome> {
@@ -300,7 +308,7 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
       eventType: reason ? "STEP_SKIPPED" : "STEP_FINISHED",
       ...(reason ? { reason } : {}),
     } as const;
-    if (!current || (expectedTaskId !== undefined && current.task.taskId !== expectedTaskId)
+    if (!current || !isCurrentTask(current.task) || (expectedTaskId !== undefined && current.task.taskId !== expectedTaskId)
         || (options.getTask && shanghaiLearningDay(occurredAt) !== current.task.learningDay)) {
       return {
         saved: false,
@@ -343,11 +351,12 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
       return { saved: true, progress: current };
     }
 
-    const key = `${current.task.taskId}:${draftKey(current.task.childId, stepId, targetId)}:${graded ? selection.selectedOptionIds[0] : reason ?? details.eventType}`;
+    const key = `${draftKey(current.task, stepId, targetId)}:${graded ? selection.selectedOptionIds[0] : reason ?? details.eventType}`;
     const action: LearningAction = retryDrafts.get(key) ?? {
       childId: current.task.childId,
       occurredAt,
       eventId: createEventId(),
+      streamEpoch: current.task.streamEpoch,
       ...details,
       ...(graded ? { eventType: "QUESTION_ANSWERED", context: "COURSE", selection } as const : {}),
     };
@@ -376,7 +385,7 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
     const current = await loadProgress();
     const occurredAt = now().toISOString();
     const targetId = current?.lesson.lessonId ?? ANIMALS_LESSON_V1.lessonId;
-    if (!current || (expectedTaskId !== undefined && current.task.taskId !== expectedTaskId)
+    if (!current || !isCurrentTask(current.task) || (expectedTaskId !== undefined && current.task.taskId !== expectedTaskId)
         || (options.getTask && shanghaiLearningDay(occurredAt) !== current.task.learningDay)) {
       return {
         saved: false,
@@ -397,7 +406,7 @@ export function createLearningFlowController(options: LearningFlowControllerOpti
       return { saved: true, progress: current };
     }
 
-    const key = current.task.learningDay + ":" + draftKey(current.task.childId, "step-game", targetId);
+    const key = draftKey(current.task, "step-game", targetId);
     const action: LearningAction = retryDrafts.get(key) ?? {
       childId: current.task.childId,
       occurredAt,

@@ -90,7 +90,8 @@ export function createSyncRunner(
               if (!allowed.has(result.eventId)) {
                 throw new SyncProtocolError("响应里的 eventId 不在本批 outbox 中");
               }
-              await repository.ackOutbox(result.eventId, ackStatus(result.status, result.code), result.settlement, result.code);
+              await repository.ackOutbox(result.eventId, ackStatus(result.status, result.code), result.settlement,
+                result.code, streamEpoch);
               acked += 1;
             }
             if (acked === 0) {

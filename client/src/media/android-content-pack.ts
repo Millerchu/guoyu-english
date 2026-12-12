@@ -22,6 +22,7 @@ interface InstalledPack {
 interface PackIndex {
   readonly installed: readonly InstalledPack[];
   readonly staging: string | null;
+  readonly retired: readonly string[];
 }
 
 export interface AndroidContentPackHost {
@@ -40,7 +41,7 @@ function isPackDirectory(value: unknown): value is string {
 
 function readIndex(host: AndroidContentPackHost): PackIndex {
   const serialized = host.readIndex();
-  if (serialized === null) return { installed: [], staging: null };
+  if (serialized === null) return { installed: [], staging: null, retired: [] };
   const index: unknown = JSON.parse(serialized);
   if (!isRecord(index) || !Array.isArray(index.installed)
       || (index.staging !== null && !isPackDirectory(index.staging))) throw new Error("Android 资源包索引无效");
@@ -53,7 +54,13 @@ function readIndex(host: AndroidContentPackHost): PackIndex {
     directories.add(entry.directory);
     return { directory: entry.directory, manifest };
   });
-  return { installed, staging: index.staging };
+  const retired = index.retired === undefined ? [] : index.retired;
+  if (!Array.isArray(retired) || !retired.every(isPackDirectory)
+      || new Set(retired).size !== retired.length
+      || retired.some((directory) => directories.has(directory) || directory === index.staging)) {
+    throw new Error("Android 待清理资源包目录无效");
+  }
+  return { installed, staging: index.staging, retired };
 }
 
 function writeIndex(host: AndroidContentPackHost, index: PackIndex): void {
@@ -69,29 +76,63 @@ function packBytes(pack: ContentPackManifest): number {
 export function createAndroidContentPackCache(host: AndroidContentPackHost) {
   let installTail = Promise.resolve();
 
+  async function cleanupRetired(index: PackIndex): Promise<PackIndex> {
+    const retired: string[] = [];
+    for (const directory of index.retired) {
+      try {
+        await host.removeDirectory(directory);
+      } catch {
+        retired.push(directory);
+      }
+    }
+    if (retired.length === index.retired.length) return index;
+    const cleaned = { ...index, retired };
+    try {
+      writeIndex(host, cleaned);
+      return cleaned;
+    } catch {
+      // 删除可重试，保留索引中的待清理记录。
+      return index;
+    }
+  }
+
   async function install(input: ContentPackManifest, origin: string): Promise<void> {
     const manifest = parseContentPackManifest(input);
     if (!manifest || !isNativeServerOrigin(origin)) throw new Error("Android 资源包或服务地址无效");
     let index = readIndex(host);
     if (index.staging) {
-      await host.removeDirectory(index.staging);
-      index = { ...index, staging: null };
+      index = { ...index, staging: null, retired: [...index.retired, index.staging] };
       writeIndex(host, index);
     }
+    index = await cleanupRetired(index);
 
-    const latest = [...index.installed].reverse().filter((pack) => pack.manifest.packId === manifest.packId
-      && pack.manifest.lessonId === manifest.lessonId && pack.manifest.lessonVersion === manifest.lessonVersion)
-      .sort((left, right) => right.manifest.version - left.manifest.version)[0];
-    if (latest && latest.manifest.version >= manifest.version) {
-      if (latest.manifest.version > manifest.version) return;
-      if (JSON.stringify(latest.manifest) !== JSON.stringify(manifest)) throw new Error("同一资源包版本的清单发生变化");
+    const sameLesson = (pack: InstalledPack): boolean => pack.manifest.packId === manifest.packId
+      && pack.manifest.lessonId === manifest.lessonId && pack.manifest.lessonVersion === manifest.lessonVersion;
+    if (index.installed.some((pack) => sameLesson(pack) && pack.manifest.version > manifest.version)) return;
+    const sameVersion = (pack: InstalledPack): boolean => sameLesson(pack) && pack.manifest.version === manifest.version;
+    const copies = index.installed.filter(sameVersion).reverse();
+    const retained = index.installed.filter((pack) => !sameVersion(pack));
+    const publish = async (pack: InstalledPack): Promise<void> => {
+      const published = {
+        installed: [...retained, pack],
+        staging: null,
+        retired: [...index.retired, ...copies.filter((copy) => copy.directory !== pack.directory).map((copy) => copy.directory)],
+      };
+      writeIndex(host, published);
+      await cleanupRetired(published);
+    };
+    for (const copy of copies) {
+      if (JSON.stringify(copy.manifest) !== JSON.stringify(manifest)) throw new Error("同一资源包版本的清单发生变化");
       const files = await Promise.all(manifest.assets.map(({ path, size }) =>
-        host.localUrl(`${latest.directory}/${path}`, size)));
-      if (files.every((file) => file !== null)) return;
+        host.localUrl(`${copy.directory}/${path}`, size)));
+      if (files.every((file) => file !== null)) {
+        if (copies.length > 1) await publish(copy);
+        return;
+      }
     }
 
     const bytes = packBytes(manifest);
-    const installedBytes = index.installed.reduce((total, pack) => total + packBytes(pack.manifest), 0);
+    const installedBytes = retained.reduce((total, pack) => total + packBytes(pack.manifest), 0);
     if (installedBytes + bytes > MAX_CONTENT_PACK_BYTES || host.availableBytes() < bytes + RESERVE_BYTES) {
       throw new Error("本机可用空间不足以下载资源包");
     }
@@ -107,7 +148,7 @@ export function createAndroidContentPackCache(host: AndroidContentPackHost) {
           throw new Error("资源文件与清单不一致");
         }
       }
-      writeIndex(host, { installed: [...index.installed, { directory, manifest }], staging: null });
+      await publish({ directory, manifest });
     } catch (error) {
       // 失败后只清理仍处于暂存状态的目录，已发布目录由索引继续引用。
       try {

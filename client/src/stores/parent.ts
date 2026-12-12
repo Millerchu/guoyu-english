@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 import { DeviceRevokedError, NetworkError, SyncRejectedError } from "../api/errors";
 import { devicePlatform, platformApiOptions } from "../api/device-learning";
 import {
@@ -21,30 +21,63 @@ export const useParentStore = defineStore("parent", () => {
   const session = ref<ParentSession | null>(null);
   const dashboard = ref<ParentDashboard | null>(null);
   const selectedChildId = ref<number | null>(null);
-  const pendingOutboxCount = ref(0);
+  const pendingOutboxCount = ref<number | null>(null);
   const unlocking = ref(false);
   const loading = ref(false);
   const revokingDeviceId = ref<string | null>(null);
   const errorMessage = ref("");
   const noticeMessage = ref("");
 
-  const authenticated = computed(() => isParentSessionActive(session.value));
+  const authenticated = computed(() => session.value !== null);
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let sessionRevision = 0;
+  const expiredNotice = "家长会话已过期，请重新输入 PIN 验证";
+
+  function clearExpiryTimer(): void {
+    clearTimeout(expiryTimer);
+    expiryTimer = undefined;
+  }
 
   function lock(notice = ""): void {
+    clearExpiryTimer();
+    sessionRevision += 1;
     session.value = null;
     dashboard.value = null;
     selectedChildId.value = null;
+    pendingOutboxCount.value = null;
+    loading.value = false;
+    revokingDeviceId.value = null;
     errorMessage.value = "";
     noticeMessage.value = notice;
   }
 
-  async function refreshLocalOutboxCount(): Promise<void> {
+  function scheduleExpiry(): void {
+    clearExpiryTimer();
+    const current = activeSession();
+    if (!current) return;
+    const remaining = Date.parse(current.expiresAt) - Date.now();
+    expiryTimer = setTimeout(scheduleExpiry, Math.min(Math.max(0, remaining), 2_147_483_647));
+  }
+
+  function activeSession(): ParentSession | null {
+    if (session.value && !isParentSessionActive(session.value)) lock(expiredNotice);
+    return session.value;
+  }
+
+  function isCurrentSession(expected: ParentSession): boolean {
+    return activeSession()?.parentToken === expected.parentToken;
+  }
+
+  onScopeDispose(clearExpiryTimer);
+
+  async function refreshLocalOutboxCount(expected: ParentSession): Promise<void> {
+    let count: number | null = null;
     try {
-      const pending = await learningRepository.listOutbox(200);
-      pendingOutboxCount.value = pending.length;
+      count = await learningRepository.countPendingOutbox();
     } catch {
-      pendingOutboxCount.value = 0;
+      // 读取失败时计数未知。
     }
+    if (isCurrentSession(expected)) pendingOutboxCount.value = count;
   }
 
   async function unlockWithPin(pin: string): Promise<boolean> {
@@ -67,15 +100,19 @@ export const useParentStore = defineStore("parent", () => {
     }
 
     unlocking.value = true;
+    const revision = sessionRevision;
     try {
       const api = createParentApi(platformApiOptions(devicePlatform(), deviceSession.binding.deviceToken));
       const created = await api.openSession(trimmed);
+      if (revision !== sessionRevision) return false;
       session.value = created;
+      scheduleExpiry();
+      if (!authenticated.value) return false;
       await refreshDashboard();
-      return authenticated.value;
+      return isCurrentSession(created);
     } catch (error) {
-      session.value = null;
-      dashboard.value = null;
+      if (revision !== sessionRevision) return false;
+      lock();
       errorMessage.value = formatUnlockError(error);
       if (error instanceof DeviceRevokedError) {
         clearRevokedDeviceBinding();
@@ -87,10 +124,8 @@ export const useParentStore = defineStore("parent", () => {
   }
 
   async function refreshDashboard(childId?: number): Promise<boolean> {
-    if (!isParentSessionActive(session.value)) {
-      lock("家长会话已过期，请重新输入 PIN 验证");
-      return false;
-    }
+    const current = activeSession();
+    if (!current) return false;
     if (isClientOffline()) {
       errorMessage.value = "当前处于离线状态，无法刷新服务端家长概览";
       return false;
@@ -99,14 +134,16 @@ export const useParentStore = defineStore("parent", () => {
     errorMessage.value = "";
     try {
       const api = createParentApi(platformApiOptions(devicePlatform()));
-      const result = await api.dashboard(session.value!.parentToken, childId);
+      const result = await api.dashboard(current.parentToken, childId);
+      if (!isCurrentSession(current)) return false;
       dashboard.value = result;
       if (selectedChildId.value === null || !result.children.some((c) => c.childId === selectedChildId.value)) {
         selectedChildId.value = result.selectedChildId ?? result.children[0]?.childId ?? null;
       }
-      await refreshLocalOutboxCount();
-      return true;
+      await refreshLocalOutboxCount(current);
+      return isCurrentSession(current);
     } catch (error) {
+      if (!isCurrentSession(current)) return false;
       if (error instanceof DeviceRevokedError) {
         clearRevokedDeviceBinding();
         lock("该设备已被撤销，请重新配对后再进入家长中心");
@@ -119,15 +156,13 @@ export const useParentStore = defineStore("parent", () => {
       }
       return false;
     } finally {
-      loading.value = false;
+      if (isCurrentSession(current)) loading.value = false;
     }
   }
 
   async function revokeDevice(deviceId: string): Promise<boolean> {
-    if (!isParentSessionActive(session.value)) {
-      lock("家长会话已过期，请重新输入 PIN 验证");
-      return false;
-    }
+    const current = activeSession();
+    if (!current || revokingDeviceId.value !== null) return false;
     if (isClientOffline()) {
       errorMessage.value = "当前处于离线状态，无法撤销设备";
       return false;
@@ -136,18 +171,20 @@ export const useParentStore = defineStore("parent", () => {
     errorMessage.value = "";
     noticeMessage.value = "";
     try {
+      const local = readDeviceSession().binding;
       const api = createParentApi(platformApiOptions(devicePlatform()));
-      await api.revokeDevice(session.value!.parentToken, deviceId);
-      const currentDeviceId = readDeviceSession().binding?.deviceId ?? dashboard.value?.currentDeviceId;
-      if (currentDeviceId && currentDeviceId === deviceId) {
-        clearRevokedDeviceBinding();
-        lock("本机已被撤销，停止同步。如需继续使用请家长重新配对");
+      await api.revokeDevice(current.parentToken, deviceId);
+      if (local?.deviceId === deviceId) {
+        clearRevokedDeviceBinding(local.deviceToken);
+        if (isCurrentSession(current)) lock("本机已被撤销，停止同步。如需继续使用请家长重新配对");
         return true;
       }
+      if (!isCurrentSession(current)) return true;
       noticeMessage.value = "设备已撤销，该设备将无法继续同步";
       await refreshDashboard();
       return true;
     } catch (error) {
+      if (!isCurrentSession(current)) return false;
       if (error instanceof DeviceRevokedError) {
         clearRevokedDeviceBinding();
         lock("当前设备会话已失效，请重新配对");
@@ -158,7 +195,7 @@ export const useParentStore = defineStore("parent", () => {
       }
       return false;
     } finally {
-      revokingDeviceId.value = null;
+      if (isCurrentSession(current)) revokingDeviceId.value = null;
     }
   }
 
@@ -177,18 +214,20 @@ export const useParentStore = defineStore("parent", () => {
     errorMessage,
     noticeMessage,
     authenticated,
+    activeSession,
+    isCurrentSession,
     lock,
     unlockWithPin,
     refreshDashboard,
-    refreshLocalOutboxCount,
     revokeDevice,
     selectChild,
   };
 });
 
-function clearRevokedDeviceBinding(): void {
+function clearRevokedDeviceBinding(expectedDeviceToken?: string): void {
   try {
     const current = readDeviceSession();
+    if (expectedDeviceToken && current.binding?.deviceToken !== expectedDeviceToken) return;
     saveDeviceSession({ ...current, binding: null, selectedChildId: null, task: null });
   } catch {
     // 存储异常时由页面错误提示兜底

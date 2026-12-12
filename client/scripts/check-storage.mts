@@ -18,6 +18,8 @@ import { fetchStreakSnapshot, newestStreak, parseStreakSnapshot } from "../src/a
 import { retryAfterDelayMs } from "../src/api/sync-transport.ts";
 import { encodeSyncPushRequest } from "../src/api/sync-json.ts";
 import { createSyncHttpTransport } from "../src/api/sync-transport.ts";
+import { ANIMALS_LESSON_V1 } from "../src/learning/animals-lesson.ts";
+import { createLearningFlowController } from "../src/learning/learning-flow.ts";
 import type { FetchLike, FetchResponse, SyncTransport } from "../src/api/sync-transport.ts";
 import type { SyncPushRequest } from "../src/api/sync-types.ts";
 import {
@@ -379,12 +381,16 @@ for (const kind of ["indexeddb", "sqlite", "android"] as const) {
         const scope = [read.childId, "epoch-a", read.bookRead.bookId, 1] as const;
         assert.deepEqual((await session.repository.readBookProgress(...scope)).items, ["line-06"]);
         assert.equal((await session.repository.readBookProgress(...scope)).completed, false);
-        await session.repository.holdBeforeRecovery();
+        await session.repository.holdBeforeRecovery("epoch-b");
         await session.reopen();
         assert.deepEqual(await session.repository.listOutbox(10), []);
         assert.deepEqual((await session.repository.readBookProgress(...scope)).items, []);
         const [candidate] = await session.repository.listReplayEntries([read.childId], "epoch-b");
         assert.deepEqual(candidate.event, pending);
+        const newId = fixtureId(56);
+        await session.repository.saveLearningAction({ ...actionContext, eventId: newId, stepId: "step-listen" });
+        await session.repository.holdBeforeRecovery("epoch-b");
+        assert.deepEqual((await session.repository.listOutbox(10)).map((event) => event.eventId), [newId]);
         await session.repository.resolveReplay(eventId, "epoch-b", "test-receipt");
         assert.deepEqual(await session.repository.listReplayEntries([read.childId], "epoch-b"), []);
         assert.deepEqual((await session.repository.readBookProgress(read.childId, "epoch-b", scope[2], 1)).items,
@@ -426,6 +432,108 @@ for (const kind of ["indexeddb", "sqlite", "android"] as const) {
         const supplemented = await session.repository.readTaskActivity(skip.childId, day);
         assert.deepEqual(supplemented.items, [{ stepId: speak.stepId, targetId: speak.targetId }]);
         assert.equal(supplemented.estimatedStars, 1);
+      });
+    });
+
+    test("被拒绝的游戏、跟读补录和读一句可重做，其他确认记录仍计入进度", async () => {
+      await withKind(kind, async (session) => {
+        const day = "2026-10-31";
+        const epoch = "epoch-review";
+        const sentence = ANIMALS_LESSON_V1.sentences[0]!.sentenceId;
+        const task = {
+          taskId: "task-1-20261031", childId: 1, learningDay: day, lessonId: "animals-001", lessonVersion: 1,
+          requiredStepIds: ["step-speak", "step-read", "step-game"], streamEpoch: epoch,
+        } as const;
+        let lastId = 200;
+        const flow = () => createLearningFlowController({
+          repository: session.repository, now: fixedNow, getTask: () => task, createEventId: () => fixtureId(++lastId),
+        });
+        const first = flow();
+        await first.recordSpeakSkipped(sentence, "MIC_UNAVAILABLE");
+        await session.repository.ackOutbox(fixtureId(201), "ACCEPTED");
+        for (const outcome of [
+          await first.recordCourseGameCompleted(), await first.recordItemCompleted("step-speak", sentence),
+          await first.recordItemCompleted("step-read", sentence),
+        ]) assert.equal(outcome.saved, true);
+        for (const id of [202, 203, 204]) {
+          await session.repository.ackOutbox(fixtureId(id), "REJECTED", undefined, "TIME_REVIEW_REQUIRED", epoch);
+        }
+        await session.reopen();
+        const reopened = flow();
+        const rejected = await reopened.loadProgress();
+        assert.equal(rejected?.gameCompleted, false);
+        assert.deepEqual(rejected?.speakSkippedIds, [sentence]);
+        assert.deepEqual(rejected?.readCompletedIds, []);
+        assert.equal(rejected?.estimatedStars, 0);
+        assert.equal(rejected?.rejectedOutboxCount, 3);
+
+        assert.equal((await reopened.recordCourseGameCompleted()).saved, true);
+        assert.equal((await reopened.recordItemCompleted("step-speak", sentence)).saved, true);
+        assert.equal((await reopened.recordItemCompleted("step-read", sentence)).saved, true);
+        const pending = await session.repository.listOutbox(10);
+        assert.deepEqual(pending.map((row) => row.eventId), [205, 206, 207].map(fixtureId));
+        assert.equal((await reopened.loadProgress())?.estimatedStars, 3);
+        await session.repository.ackOutbox(fixtureId(205), "ACCEPTED",
+          { streamEpoch: epoch, commitCursor: "1", grantOutcomes: [] });
+        const duplicate = fixtureId(208);
+        await session.repository.saveLearningAction({ ...pending[0]!, eventId: duplicate });
+        await session.repository.ackOutbox(duplicate, "REJECTED", undefined, "INVALID_ARGUMENT");
+        assert.equal((await reopened.loadProgress())?.gameCompleted, true);
+        await session.repository.savePullPage([{
+          seq: 1, operation: "UPSERT", resource: "reward_summary:1",
+          value: { streamEpoch: epoch, settlementCursor: 1, confirmedStars: 1,
+            grants: [{ grantKey: `1:${day}:COURSE_GAME_STAR:animals-001` }] },
+        }], "1", pullScope(epoch, 1));
+        const confirmed = await reopened.loadProgress();
+        assert.equal(confirmed?.confirmedStars, 1);
+        assert.equal(confirmed?.estimatedStars, 2);
+        assert.equal(confirmed?.gameCompleted, true);
+      });
+    });
+
+    test("认一认只补明确未入账的序号，保留待定和乱序入账作答的原载荷", async () => {
+      await withKind(kind, async (session) => {
+        const epoch = "epoch-review";
+        const day = "2026-10-31";
+        const first = {
+          ...actionContext, eventId: fixtureId(221), streamEpoch: epoch, eventType: "QUESTION_ANSWERED",
+          stepId: "step-recognize", targetId: "q-cat", context: "COURSE",
+          selection: { taskId: "task-1-20261031", questionId: "q-cat", questionVersion: 1, lexemeId: "lexeme-cat",
+            selectedOptionIds: ["opt-dog"], sessionId: fixtureId(220), correct: false },
+        } as const;
+        const correct = { ...first, eventId: fixtureId(222),
+          selection: { ...first.selection, selectedOptionIds: ["opt-cat"], correct: true } } as const;
+        await session.repository.saveLearningAction(first);
+        await session.repository.saveLearningAction(correct);
+        const [pendingFirst, later] = await session.repository.listOutbox(5);
+        assert.equal(later?.payload?.attemptNo, 2);
+        await session.repository.ackOutbox(correct.eventId, "ACCEPTED",
+          { streamEpoch: epoch, commitCursor: "0", grantOutcomes: [] });
+        await session.reopen();
+        await session.repository.saveLearningAction(first);
+        assert.deepEqual(await session.repository.listOutbox(5), [pendingFirst]);
+        await session.repository.ackOutbox(first.eventId, "REJECTED", undefined, "TIME_REVIEW_REQUIRED", epoch);
+        assert.deepEqual((await session.repository.readTaskActivity(1, day, epoch)).items, []);
+        const replacement = { ...first, eventId: fixtureId(223) };
+        await session.repository.saveLearningAction(replacement);
+        const [filled] = await session.repository.listOutbox(5);
+        assert.equal(filled?.payload?.attemptNo, 1);
+        assert.equal(filled?.payload?.attemptGroupId, later?.payload?.attemptGroupId);
+        assert.equal(filled?.payload?.deviceActionSeq, 3);
+        assert.deepEqual((await session.repository.readTaskActivity(1, day, epoch)).items,
+          [{ stepId: "step-recognize", targetId: "q-cat" }]);
+        await session.repository.ackOutbox(replacement.eventId, "REJECTED", undefined, "ATTEMPT_CONFLICT", epoch);
+        await session.repository.saveLearningAction({ ...correct, eventId: fixtureId(224) });
+        assert.equal((await session.repository.listOutbox(5))[0]?.payload?.attemptNo, 3);
+        assert.deepEqual((await session.repository.readTaskActivity(1, day, epoch)).items, []);
+
+        const onlyRejected = { ...first, childId: 2, eventId: fixtureId(225) };
+        await session.repository.saveLearningAction(onlyRejected);
+        await session.repository.ackOutbox(onlyRejected.eventId, "REJECTED", undefined, "TIME_REVIEW_REQUIRED", epoch);
+        await session.repository.saveLearningAction({ ...correct, childId: 2, eventId: fixtureId(226) });
+        const [restart] = await session.repository.listOutbox(5, [2]);
+        assert.equal(restart?.payload?.attemptNo, 1);
+        assert.equal(restart?.payload?.attemptId, fixtureId(226));
       });
     });
   });
@@ -529,6 +637,22 @@ test("关闭数据库后不能把队列读成空列表", async () => {
   await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(3), stepId: "step-listen" });
   await db.close();
   await assert.rejects(() => repository.listOutbox(10), StorageReadError);
+  await assert.rejects(() => repository.countPendingOutbox(), StorageReadError);
+});
+
+test("家长待同步计数区分零条和超过批量读取上限的队列", async () => {
+  await withKind("indexeddb", async (session) => {
+    const repository = session.repository;
+    assert.equal(await repository.countPendingOutbox(), 0);
+    for (let index = 1; index <= 201; index += 1) {
+      await repository.saveLearningAction({ ...actionContext, eventId: fixtureId(index), stepId: "step-listen" });
+      if (index >= 200) assert.equal(await repository.countPendingOutbox(), index);
+    }
+    await repository.ackOutbox(fixtureId(201), "REJECTED", undefined, "INVALID_ARGUMENT");
+    assert.equal(await repository.countPendingOutbox(), 200);
+    await repository.holdBeforeRecovery("epoch-next");
+    assert.equal(await repository.countPendingOutbox(), 0);
+  });
 });
 
 test("Push 失败和部分 ACK 都复用原来的 eventId", async () => {

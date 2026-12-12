@@ -238,6 +238,55 @@ test("回收上次安装留下的暂存目录，本次只发布完整文件", as
   assert.ok(await cache.resolve(assetPath));
 });
 
+test("Android 同版修复接近容量上限仍可替换，清理失效目录可重试", async () => {
+  const fake = packHarness();
+  const oldPath = "audio/animals/old-v1.mp3";
+  const oldSize = 300 * 1024 * 1024 - english.length;
+  const oldVersion = { ...manifestFor(1), assets: [{ ...manifestFor(1).assets[0]!, path: oldPath, size: oldSize }] };
+  const keptDirectory = "_doc/guoyu-packs/12345678-abcd-abcd-abcd-123456789abc";
+  const duplicateDirectory = "_doc/guoyu-packs/12345678-abcd-abcd-abcd-123456789abd";
+  const manifest = manifestFor(2);
+  let blockedRemoval = false;
+  const cache = createAndroidContentPackCache({
+    ...fake.host,
+    localUrl: (path, size) => path === keptDirectory + "/" + oldPath
+      ? Promise.resolve(path) : fake.host.localUrl(path, size),
+    removeDirectory: (path) => blockedRemoval && path === duplicateDirectory
+      ? Promise.reject(new Error("删除暂时失败")) : fake.host.removeDirectory(path),
+  });
+  fake.host.writeIndex(JSON.stringify({ installed: [{ directory: keptDirectory, manifest: oldVersion }], staging: null }));
+  await cache.install(manifest, origin);
+  const firstCopy = await cache.resolve(assetPath);
+  assert.ok(firstCopy);
+  const legacy = JSON.parse(fake.host.readIndex()!);
+  legacy.installed.push({ directory: duplicateDirectory, manifest });
+  fake.host.writeIndex(JSON.stringify(legacy));
+  fake.paths.delete(firstCopy);
+
+  fake.setMime("text/html");
+  await assert.rejects(cache.install(manifest, origin), /清单不一致/);
+  assert.deepEqual(JSON.parse(fake.host.readIndex()!).installed, legacy.installed);
+  assert.equal(await cache.resolve(oldPath), keptDirectory + "/" + oldPath);
+
+  fake.setMime("audio/mpeg");
+  blockedRemoval = true;
+  await cache.install(manifest, origin);
+  const repaired = await cache.resolve(assetPath);
+  assert.ok(repaired && repaired !== firstCopy);
+  assert.deepEqual(JSON.parse(fake.host.readIndex()!).retired, [duplicateDirectory]);
+  assert.equal(JSON.parse(fake.host.readIndex()!).installed.length, 2);
+
+  blockedRemoval = false;
+  fake.paths.delete(repaired);
+  await cache.install(manifest, origin);
+  const contents = JSON.parse(fake.host.readIndex()!);
+  assert.equal(contents.installed.length, 2);
+  assert.deepEqual(contents.retired, []);
+  assert.equal(contents.staging, null);
+  assert.ok(await cache.resolve(assetPath));
+  assert.equal(await cache.resolve(oldPath), keptDirectory + "/" + oldPath);
+});
+
 test("Android 原生下载与文件适配分块读取并按最终文件计算 SHA-256", async () => {
   const bytes = Buffer.alloc(131_143, 5);
   bytes[131_072] = 82;

@@ -140,12 +140,20 @@ export const useConnectionStore = defineStore("connection", () => {
     const options = platformApiOptions(devicePlatform(), session.binding.deviceToken);
     const transport = createSyncHttpTransport(options);
     const epoch = await transport.status();
+    const current = readDeviceSession();
+    if (current.binding?.deviceToken !== session.binding.deviceToken || current.selectedChildId !== session.selectedChildId
+        || current.streamEpoch !== session.streamEpoch) return;
     const epochChanged = !!session.streamEpoch && session.streamEpoch !== epoch;
+    const bound = { ...current, streamEpoch: epoch, task: epochChanged ? null : current.task };
     if (epochChanged) {
-      saveDeviceSession({ ...session, task: null });
-      await learningRepository.holdBeforeRecovery();
+      // 暂挂旧队列成功之前保留旧代次，重启后仍可继续这次切换。
+      saveDeviceSession({ ...current, task: null });
+      await learning.refresh();
+      await learningRepository.holdBeforeRecovery(epoch);
+      const isolated = readDeviceSession();
+      if (isolated.binding?.deviceToken !== session.binding.deviceToken || isolated.streamEpoch !== session.streamEpoch
+          || isolated.selectedChildId !== session.selectedChildId) return;
     }
-    const bound = { ...session, streamEpoch: epoch };
     if (!session.streamEpoch || epochChanged) saveDeviceSession(bound);
 
     const runner = createSyncRunner(learningRepository, transport);
@@ -153,7 +161,10 @@ export const useConnectionStore = defineStore("connection", () => {
 
     const task = await createDeviceLearningApi(options).today(session.selectedChildId);
     if (!findAnimalsLessonContent(task.lessonId, task.lessonVersion)) throw new SyncRejectedError("UNSUPPORTED_LESSON");
-    saveDeviceSession({ ...bound, task });
+    const active = readDeviceSession();
+    if (active.binding?.deviceToken !== session.binding.deviceToken || active.selectedChildId !== task.childId
+        || active.streamEpoch !== epoch) return;
+    saveDeviceSession({ ...active, task });
     await learning.refresh();
 
     const childId = String(session.selectedChildId);

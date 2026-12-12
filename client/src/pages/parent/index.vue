@@ -108,7 +108,7 @@
               <text class="parent-metric-label">今日确认星</text>
             </view>
             <view class="parent-metric">
-              <text class="parent-metric-val">{{ parentStore.pendingOutboxCount }}</text>
+              <text class="parent-metric-val">{{ parentStore.pendingOutboxCount ?? "暂时无法读取" }}</text>
               <text class="parent-metric-label">本机待同步事件</text>
             </view>
           </view>
@@ -255,18 +255,23 @@ const replayMessage = ref("");
 async function refreshReplayCandidates(): Promise<void> {
   const { streamEpoch, binding } = readDeviceSession();
   const child = activeChild.value?.childId;
+  const parent = parentStore.activeSession();
   recoverable.value = [];
-  if (!parentStore.authenticated || !streamEpoch || !child || !binding?.childIds.includes(child)) return;
+  if (!parent || !streamEpoch || !child || !binding?.childIds.includes(child)) return;
   try {
     const entries = await learningRepository.listReplayEntries([child], streamEpoch);
-    if (activeChild.value?.childId === child && parentStore.authenticated) recoverable.value = entries;
+    if (parentStore.isCurrentSession(parent) && activeChild.value?.childId === child) recoverable.value = entries;
   } catch {
-    replayMessage.value = "暂时无法读取本机恢复记录";
+    if (parentStore.isCurrentSession(parent)) replayMessage.value = "暂时无法读取本机恢复记录";
   }
 }
 
-watch(() => [parentStore.authenticated, activeChild.value?.childId, connection.syncing],
-  () => { if (!connection.syncing) void refreshReplayCandidates(); });
+watch(() => [parentStore.authenticated, activeChild.value?.childId, connection.syncing], () => {
+  if (!parentStore.authenticated) {
+    recoverable.value = [];
+    replayMessage.value = "";
+  } else if (!connection.syncing) void refreshReplayCandidates();
+});
 
 function confirmReplay(): void {
   if (restoring.value || !recoverable.value.length) return;
@@ -280,7 +285,7 @@ function confirmReplay(): void {
 
 async function replay(): Promise<void> {
   const { streamEpoch, binding } = readDeviceSession();
-  const parent = parentStore.session;
+  const parent = parentStore.activeSession();
   const child = activeChild.value?.childId;
   const entries = recoverable.value;
   if (restoring.value || !parent || !streamEpoch || !binding || !child || !entries.length
@@ -293,11 +298,12 @@ async function replay(): Promise<void> {
     const runner = createSyncRunner(learningRepository, recoveryTransport(binding.deviceToken));
     await runner.pull({ childId: String(child), streamEpoch, cursor, limit: 100 });
     for (const row of accepted) await learningRepository.resolveReplay(row.eventId, streamEpoch, row.receipt);
+    if (!parentStore.isCurrentSession(parent)) return;
     replayMessage.value = `已核对 ${accepted.length} 条，${entries.length - accepted.length} 条仍保留在本机。`;
     await parentStore.refreshDashboard(child);
     await refreshReplayCandidates();
   } catch {
-    replayMessage.value = "补回尚未完成，记录已保留，可稍后重试";
+    if (parentStore.isCurrentSession(parent)) replayMessage.value = "补回尚未完成，记录已保留，可稍后重试";
   } finally {
     restoring.value = false;
   }
@@ -311,7 +317,7 @@ onShow(() => {
   offlineNow.value = isClientOffline();
   devicePaired.value = Boolean(readDeviceSession().binding);
   pinInput.value = "";
-  if (parentStore.authenticated) {
+  if (parentStore.activeSession()) {
     void parentStore.refreshDashboard();
   }
 });

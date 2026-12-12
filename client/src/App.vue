@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { onShow } from "@dcloudio/uni-app";
 import { useConnectionStore } from "./stores/connection";
+import { useParentStore } from "./stores/parent";
 import "./styles/tokens.css";
 
 const connection = useConnectionStore();
-onShow(() => connection.start());
+const parent = useParentStore();
+onShow(() => {
+  parent.activeSession();
+  connection.start();
+});
 </script>
 
 <style>

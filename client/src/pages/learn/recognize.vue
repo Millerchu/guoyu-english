@@ -266,9 +266,10 @@ async function onRetrySave(): Promise<void> {
   const outcome = await store.saveQuestionAnswer(question.questionId, option.optionId, sessionId);
   if (!outcome.saved) return;
 
-  const correct = option.lexemeId === question.correctLexemeId;
-  feedbackState.value = correct ? "correct" : "try-again";
-  lastWrongOptionId.value = correct ? null : option.optionId;
+  const completed = outcome.progress.recognizeCompletedIds.includes(question.questionId);
+  const wrong = !completed && option.lexemeId !== question.correctLexemeId;
+  feedbackState.value = completed ? "correct" : wrong ? "try-again" : "idle";
+  lastWrongOptionId.value = wrong ? option.optionId : null;
   pendingOptionId.value = null;
 }
 

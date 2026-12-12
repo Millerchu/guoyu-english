@@ -44,8 +44,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { onLoad, onShow } from "@dcloudio/uni-app";
+import { computed, ref, watch } from "vue";
+import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 import {
   buildCalendarMonthGrid,
   createLearningCalendarApi,
@@ -69,6 +69,9 @@ const activeMonth = ref(formatCalendarMonth(new Date(), DEFAULT_TIMEZONE));
 const calendarData = ref<LearningCalendarMonth | null>(null);
 const loading = ref(false);
 const errorMessage = ref("");
+let active = false;
+let requestId = 0;
+let usedParentSession = false;
 
 const monthLabel = computed(() => formatCalendarMonthLabel(activeMonth.value));
 const timezoneId = computed(() => calendarData.value?.timezoneId ?? DEFAULT_TIMEZONE);
@@ -84,7 +87,20 @@ onLoad((query) => {
 });
 
 onShow(() => {
+  active = true;
   void loadMonth();
+});
+onHide(() => {
+  active = false;
+  requestId += 1;
+  calendarData.value = null;
+});
+watch(() => parentStore.authenticated, (authenticated) => {
+  if (!authenticated && usedParentSession) {
+    calendarData.value = null;
+    requestId += 1;
+    if (active) void loadMonth();
+  }
 });
 
 function changeMonth(delta: number): void {
@@ -93,24 +109,31 @@ function changeMonth(delta: number): void {
 }
 
 async function loadMonth(): Promise<void> {
+  const id = ++requestId;
   errorMessage.value = "";
   const session = readDeviceSession();
   const childId = routeChildId.value ?? session.selectedChildId;
-  const bearerToken = parentStore.authenticated && parentStore.session
-    ? parentStore.session.parentToken
-    : session.binding?.deviceToken;
+  const parent = parentStore.activeSession();
+  const bearerToken = parent?.parentToken ?? session.binding?.deviceToken;
+  usedParentSession = parent !== null;
+  const current = (): boolean => id === requestId && (!parent || parentStore.isCurrentSession(parent));
 
-  if (!bearerToken || childId === null) {
+  if (!bearerToken || childId === null || (!parent && !session.binding?.childIds.includes(childId))) {
+    loading.value = false;
     calendarData.value = null;
-    errorMessage.value = "当前设备尚未配对或未选择儿童，请先连接家庭设备";
+    errorMessage.value = bearerToken && childId !== null
+      ? "请在家长中心重新验证 PIN 后查看该儿童的日历"
+      : "当前设备尚未配对或未选择儿童，请先连接家庭设备";
     return;
   }
 
   loading.value = true;
   try {
     const api = createLearningCalendarApi(platformApiOptions(devicePlatform(), bearerToken));
-    calendarData.value = await api.getMonth(childId, activeMonth.value);
+    const data = await api.getMonth(childId, activeMonth.value);
+    if (current()) calendarData.value = data;
   } catch (error) {
+    if (!current()) return;
     calendarData.value = null;
     if (error instanceof DeviceRevokedError) {
       errorMessage.value = "当前设备配对已失效，请家长重新配对后查看日历";
@@ -120,7 +143,7 @@ async function loadMonth(): Promise<void> {
       errorMessage.value = "加载学习日历失败，请稍后重试";
     }
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 </script>

@@ -76,7 +76,7 @@ import { onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import { formatCalendarMonthLabel } from "../../api/calendar";
 import { devicePlatform, platformApiOptions } from "../../api/device-learning";
 import { DeviceRevokedError, NetworkError, SyncRejectedError } from "../../api/errors";
-import { isClientOffline, isParentSessionActive } from "../../api/parent";
+import { isClientOffline } from "../../api/parent";
 import { adjacentReportPeriod, fetchParentReport, type ParentLearningReport, type ReportPeriod } from "../../api/parent-reports";
 import PrimaryCandyButton from "../../components/PrimaryCandyButton.vue";
 import { useParentStore } from "../../stores/parent";
@@ -115,7 +115,6 @@ const metrics = computed(() => {
 
 let active = false;
 let generation = 0;
-let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
 function formatDuration(seconds: number | null): string {
   if (seconds === null) return "暂无数据";
@@ -132,10 +131,10 @@ function deny(text: string): void {
 
 async function load(): Promise<void> {
   const requestId = ++generation;
-  const session = parent.session;
+  const session = parent.activeSession();
   const target = childId.value;
   report.value = null;
-  if (!session || !isParentSessionActive(session)) {
+  if (!session) {
     deny("请先在家长中心验证 PIN");
     return;
   }
@@ -150,12 +149,12 @@ async function load(): Promise<void> {
     message.value = "连接家庭服务后可查看学习报告";
     return;
   }
-  const current = (): boolean => active && requestId === generation && parent.session?.parentToken === session.parentToken;
+  const current = (): boolean => active && requestId === generation && parent.isCurrentSession(session);
   loading.value = true;
   try {
     const data = await fetchParentReport(target, period.value, selection.value,
       platformApiOptions(devicePlatform(), session.parentToken));
-    if (current() && isParentSessionActive(session)) report.value = data;
+    if (current()) report.value = data;
   } catch (error) {
     if (!current()) return;
     if (error instanceof DeviceRevokedError
@@ -196,7 +195,6 @@ function hide(): void {
   active = false;
   generation += 1;
   report.value = null;
-  clearTimeout(expiryTimer);
 }
 
 onLoad((query) => {
@@ -206,17 +204,10 @@ onLoad((query) => {
 });
 onShow(() => {
   active = true;
-  clearTimeout(expiryTimer);
-  if (parent.session && isParentSessionActive(parent.session)) {
-    expiryTimer = setTimeout(() => {
-      deny("家长会话已过期，请重新验证 PIN");
-      parent.lock();
-    }, Date.parse(parent.session.expiresAt) - Date.now());
-  }
   void load();
 });
 watch(() => parent.session?.parentToken, () => {
-  if (active && allowed.value) deny("请先在家长中心验证 PIN");
+  if (active && allowed.value) deny(parent.noticeMessage || "请先在家长中心验证 PIN");
 });
 onHide(hide);
 onUnload(hide);

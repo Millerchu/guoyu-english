@@ -10,10 +10,10 @@ import {
   PullPageNotSavedError,
   StorageReadError,
 } from "./errors";
-import type { EstimatedStarRule } from "./local-database";
 import { LOCAL_CURSOR_ID, type LocalDatabase, type LocalTransaction } from "./local-database";
 import { shanghaiLearningDay } from "../learning/uuid";
-import { pullScope, readRewardActivity, readTaskActivity } from "./task-activity";
+import { allocateAnswerAttempt } from "./answer-attempts";
+import { estimatedStarRuleFor, pullScope, readRewardActivity, readTaskActivity } from "./task-activity";
 import {
   isLearningEventType,
   isLearningStepId,
@@ -44,8 +44,8 @@ import type {
   MicrophoneSkipReason,
   OutboxAckResult,
   OutboxEntry,
-  QuestionAnswerPayload,
   QuestionSelection,
+  QuestionAnswerPayload,
   SyncChange,
 } from "./types";
 
@@ -108,7 +108,7 @@ export function createLearningRepository(
           if (parsed.stepId !== "step-book" && parsed.context !== "FREE" && (!parsed.selection || parsed.selection.correct)) {
             const progressKey = prefix + progressKeyOf(parsed.stepId, parsed.targetId);
             const priorProgress = await tx.get("progress", progressKey);
-            const priorRejected = priorProgress && parsed.selection
+            const priorRejected = priorProgress
               && (await tx.get("ackJournal", priorProgress.eventId))?.result === "REJECTED";
             if (!priorProgress || priorRejected
                 || (priorProgress.eventType === "STEP_SKIPPED" && parsed.eventType === "STEP_FINISHED")) {
@@ -121,7 +121,12 @@ export function createLearningRepository(
               });
             }
           }
-          const payload = parsed.selection ? await nextAnswerPayload(tx, parsed, parsed.selection) : undefined;
+          let payload: QuestionAnswerPayload | undefined;
+          if (parsed.selection) {
+            const [queued, acknowledged] = await Promise.all([tx.list("outbox"), tx.list("ackJournal")]);
+            payload = allocateAnswerAttempt(queued, acknowledged, parsed.childId, parsed.selection, parsed.eventId,
+              action.streamEpoch);
+          }
           const seq = (await maxOutboxSeq(tx)) + 1;
           await tx.put("outbox", {
             eventId: parsed.eventId,
@@ -142,7 +147,7 @@ export function createLearningRepository(
           if (starRule !== null && parsed.targetId) {
             const estimateKey = prefix + starKeyOf(starRule, parsed.targetId);
             const priorStar = await tx.get("estimatedStar", estimateKey);
-            if (!priorStar) {
+            if (!priorStar || (await tx.get("ackJournal", priorStar.eventId))?.result === "REJECTED") {
               await tx.put("estimatedStar", {
                 estimateKey,
                 rule: starRule,
@@ -168,14 +173,22 @@ export function createLearningRepository(
       }
       return rows
         .filter((row): row is typeof row & { childId: number; occurredAt: string } =>
-          row.status === "PENDING" && row.childId !== undefined && row.occurredAt !== undefined
+          isPendingEvent(row)
             && (!childIds || childIds.includes(row.childId)))
         .sort((left, right) => left.seq - right.seq || left.eventId.localeCompare(right.eventId))
         .slice(0, parsedLimit)
         .map(toOutboxEntry);
     },
 
-    async ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string): Promise<void> {
+    async countPendingOutbox(): Promise<number> {
+      try {
+        return await db.transaction("readonly", async (tx) => (await tx.list("outbox")).filter(isPendingEvent).length);
+      } catch (error) {
+        throw new StorageReadError(error);
+      }
+    },
+
+    async ackOutbox(eventId, result, settlement, rejectionCode, streamEpoch): Promise<void> {
       const parsedId = parseToken(eventId, "eventId", 80);
       const parsedResult = parseAckResult(result);
       try {
@@ -195,7 +208,7 @@ export function createLearningRepository(
             eventId: row.eventId,
             result: parsedResult,
             settlementJson: settlement ? JSON.stringify(settlement)
-              : rejectionCode ? JSON.stringify({ rejectionCode }) : undefined,
+              : rejectionCode ? JSON.stringify({ rejectionCode, streamEpoch }) : undefined,
             childId: row.childId,
             occurredAt: row.occurredAt,
             stepId: row.stepId,
@@ -219,8 +232,11 @@ export function createLearningRepository(
       }
     },
 
-    async holdBeforeRecovery(): Promise<void> {
+    async holdBeforeRecovery(nextEpoch): Promise<void> {
       return db.transaction("readwrite", async (tx) => {
+        // 与暂挂同事务保存，切换过程中重启或重复进入时可安全重试。
+        const transition = nextEpoch ? `recovery:${nextEpoch}` : null;
+        if (transition && await tx.get("pullCursor", transition)) return;
         for (const row of await tx.list("outbox")) {
           if (row.status === "PENDING") await tx.put("outbox", { ...row, status: "HELD" });
         }
@@ -229,6 +245,7 @@ export function createLearningRepository(
             await tx.delete(store, "progressKey" in row ? row.progressKey : row.estimateKey);
           }
         }
+        if (transition) await tx.put("pullCursor", { id: transition, nextCursor: "0" });
       });
     },
 
@@ -446,44 +463,10 @@ function parseLearningAction(action: LearningAction): ParsedAction {
   };
 }
 
-async function nextAnswerPayload(
-  tx: LocalTransaction, action: ParsedAction, selection: QuestionSelection,
-): Promise<QuestionAnswerPayload> {
-  const [queued, acknowledged] = await Promise.all([tx.list("outbox"), tx.list("ackJournal")]);
-  let previous: QuestionAnswerPayload | undefined;
-  let lastSequence = 0;
-  for (const row of [...queued, ...acknowledged]) {
-    const payload = row.payload;
-    if (!payload) continue;
-    lastSequence = Math.max(lastSequence, payload.deviceActionSeq);
-    if (row.childId === action.childId && payload.taskId === selection.taskId
-        && payload.questionId === selection.questionId && payload.attemptNo > (previous?.attemptNo ?? 0)) {
-      previous = payload;
-    }
-  }
-  // 只把作答事实写入出站队列，即时判断留在本地。
-  const { taskId, questionId, questionVersion, lexemeId, selectedOptionIds, sessionId } = selection;
-  return {
-    taskId, questionId, questionVersion, lexemeId, selectedOptionIds, sessionId,
-    activityType: "RECOGNIZE",
-    attemptGroupId: previous?.attemptGroupId ?? action.eventId,
-    attemptId: action.eventId,
-    attemptNo: (previous?.attemptNo ?? 0) + 1,
-    deviceActionSeq: lastSequence + 1,
-  };
-}
-
-function estimatedStarRuleFor(action: ParsedAction): EstimatedStarRule | null {
-  if (action.stepId === "step-speak" && action.eventType === "STEP_FINISHED") {
-    return "SPEAK_STAR";
-  }
-  if (action.stepId === "step-read") {
-    return "READ_STAR";
-  }
-  if (action.stepId === "step-game" && action.context === "COURSE") {
-    return "COURSE_GAME_STAR";
-  }
-  return null;
+function isPendingEvent<T extends { status: string; childId?: number; occurredAt?: string }>(
+  row: T,
+): row is T & { childId: number; occurredAt: string } {
+  return row.status === "PENDING" && row.childId !== undefined && row.occurredAt !== undefined;
 }
 
 function parseAckResult(result: OutboxAckResult): OutboxAckResult {

@@ -81,8 +81,9 @@ function createLazyRepository(open: () => Promise<LocalDatabase>): ConnectedLear
     listOutbox(limit: number, childIds?: readonly number[]): Promise<readonly OutboxEntry[]> {
       return ready().then((repository) => repository.listOutbox(limit, childIds));
     },
-    ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string): Promise<void> {
-      return ready().then((repository) => repository.ackOutbox(eventId, result, settlement, rejectionCode));
+    countPendingOutbox: () => ready().then((repository) => repository.countPendingOutbox()),
+    ackOutbox(eventId: string, result: OutboxAckResult, settlement?: EventSettlement, rejectionCode?: string, streamEpoch?: string): Promise<void> {
+      return ready().then((repository) => repository.ackOutbox(eventId, result, settlement, rejectionCode, streamEpoch));
     },
     savePullPage(changes: readonly SyncChange[], nextCursor: string, scope?: string): Promise<void> {
       return ready().then((repository) => repository.savePullPage(changes, nextCursor, scope));
@@ -94,7 +95,7 @@ function createLazyRepository(open: () => Promise<LocalDatabase>): ConnectedLear
       return ready().then((repository) => repository.readTaskActivity(childId, learningDay, streamEpoch));
     },
     readRewards: (...args) => ready().then((repository) => repository.readRewards(...args)),
-    holdBeforeRecovery: () => ready().then((repository) => repository.holdBeforeRecovery()),
+    holdBeforeRecovery: (nextEpoch) => ready().then((repository) => repository.holdBeforeRecovery(nextEpoch)),
     listReplayEntries: (...args) => ready().then((repository) => repository.listReplayEntries(...args)),
     resolveReplay: (...args) => ready().then((repository) => repository.resolveReplay(...args)),
     readBookProgress: (...args) => ready().then((repository) => repository.readBookProgress(...args)),

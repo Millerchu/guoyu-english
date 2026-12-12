@@ -1,13 +1,23 @@
 import { newestStreak, parseStreakSnapshot, type StreakSnapshot } from "../api/rewards";
 import { shanghaiLearningDay } from "../learning/uuid";
-import type { AckJournalRecord, EstimatedStarRecord, LocalTransaction, OutboxRecord, PullChangeRecord } from "./local-database";
-import { isLearningStepId, isMicrophoneSkipReason, isRecord } from "./record-parse";
-import type { RewardActivity, TaskActivity, TaskActivityItem } from "./types";
+import { ackDetails, inAckEpoch } from "./answer-attempts";
+import type { AckJournalRecord, EstimatedStarRecord, EstimatedStarRule, LocalTransaction, OutboxRecord, PullChangeRecord } from "./local-database";
+import { isLearningStepId, isMicrophoneSkipReason, isRecord, progressKeyOf, starKeyOf } from "./record-parse";
+import type { QuestionAnswerPayload, RewardActivity, TaskActivity, TaskActivityItem } from "./types";
 
 interface ScopedChange {
   readonly seq: number;
   readonly resource: string;
   readonly value: Readonly<Record<string, unknown>>;
+}
+
+type LearningEventRecord = OutboxRecord | AckJournalRecord;
+
+export function estimatedStarRuleFor(action: Pick<LearningEventRecord, "stepId" | "eventType" | "context">): EstimatedStarRule | null {
+  if (action.stepId === "step-speak" && action.eventType === "STEP_FINISHED") return "SPEAK_STAR";
+  if (action.stepId === "step-read") return "READ_STAR";
+  if (action.stepId === "step-game" && action.context === "COURSE") return "COURSE_GAME_STAR";
+  return null;
 }
 
 export function pullScope(streamEpoch: string, childId: string | number): string {
@@ -37,7 +47,7 @@ function mergeStars(
   changes: readonly ScopedChange[],
   outbox: readonly OutboxRecord[],
   estimates: readonly EstimatedStarRecord[],
-  acknowledgements: ReadonlyMap<string, AckJournalRecord>,
+  journal: readonly AckJournalRecord[],
 ): Pick<RewardActivity, "confirmedStars" | "estimatedStars"> {
   let coveredThrough = 0;
   let confirmedStars = 0;
@@ -55,19 +65,28 @@ function mergeStars(
     }
   }
 
-  const pendingIds = new Set(outbox.filter((row) => row.status === "PENDING").map((row) => row.eventId));
-  const estimatedStars = estimates.filter((row) => {
-    if (!row.estimateKey.startsWith(`${childId}:`) || coveredGrants.has(row.estimateKey)) return false;
-    if (pendingIds.has(row.eventId)) return true;
-    const ack = acknowledgements.get(row.eventId);
-    if (!ack?.settlementJson || ack.result === "REJECTED" || !streamEpoch) return false;
-    const settlement: unknown = JSON.parse(ack.settlementJson);
-    return isRecord(settlement) && settlement.streamEpoch === streamEpoch
-      && typeof settlement.commitCursor === "string" && /^\d+$/.test(settlement.commitCursor)
-      && BigInt(settlement.commitCursor) > BigInt(coveredThrough);
-  }).length;
+  const uncoveredKeys = new Set(estimates.filter((row) => row.estimateKey.startsWith(`${childId}:`)
+    && !coveredGrants.has(row.estimateKey)).map((row) => row.estimateKey));
+  if (!uncoveredKeys.size) return { confirmedStars, estimatedStars: 0 };
+  const estimatedKeys = new Set<string>();
+  for (const row of [...outbox, ...journal]) {
+    if (row.childId !== childId || !row.occurredAt || !row.targetId) continue;
+    const rule = estimatedStarRuleFor(row);
+    if (!rule) continue;
+    const key = `${childId}:${shanghaiLearningDay(row.occurredAt)}:${starKeyOf(rule, row.targetId)}`;
+    if (!uncoveredKeys.has(key)) continue;
+    if ("status" in row) {
+      if (row.status === "PENDING") estimatedKeys.add(key);
+    } else if (row.result !== "REJECTED" && streamEpoch) {
+      const settlement = ackDetails(row);
+      if (settlement.streamEpoch === streamEpoch && typeof settlement.commitCursor === "string"
+          && /^\d+$/.test(settlement.commitCursor) && BigInt(settlement.commitCursor) > BigInt(coveredThrough)) {
+        estimatedKeys.add(key);
+      }
+    }
+  }
 
-  return { confirmedStars, estimatedStars };
+  return { confirmedStars, estimatedStars: estimatedKeys.size };
 }
 
 export async function readRewardActivity(
@@ -76,7 +95,6 @@ export async function readRewardActivity(
   const [outbox, estimates, journal, rows] = await Promise.all([
     tx.list("outbox"), tx.list("estimatedStar"), tx.list("ackJournal"), tx.list("pullChange"),
   ]);
-  const acknowledgements = new Map(journal.map((row) => [row.eventId, row]));
   const changes = scopedChanges(rows, childId, streamEpoch);
   let streak: StreakSnapshot | null = null;
   for (const { seq, resource, value } of changes) {
@@ -84,7 +102,7 @@ export async function readRewardActivity(
       streak = newestStreak(streak, parseStreakSnapshot(value, String(seq)));
     }
   }
-  return { ...mergeStars(childId, streamEpoch, changes, outbox, estimates, acknowledgements), streak };
+  return { ...mergeStars(childId, streamEpoch, changes, outbox, estimates, journal), streak };
 }
 
 export async function readTaskActivity(
@@ -98,17 +116,52 @@ export async function readTaskActivity(
     tx.list("progress"), tx.list("outbox"), tx.list("estimatedStar"), tx.list("ackJournal"), tx.list("pullChange"),
   ]);
   const acknowledgements = new Map(journal.map((row) => [row.eventId, row]));
-  const items: TaskActivityItem[] = progress
-    .filter((row) => {
-      const ack = acknowledgements.get(row.eventId);
-      return row.progressKey.startsWith(prefix)
-        && !(ack?.eventType === "QUESTION_ANSWERED" && ack.result === "REJECTED");
-    })
-    .map(({ stepId, targetId, eventType }) => ({ stepId, targetId, ...(eventType ? { eventType } : {}) }));
-  const taskOutbox = outbox.filter((row) => row.context !== "FREE" && row.childId === childId
-    && row.occurredAt && shanghaiLearningDay(row.occurredAt) === learningDay);
+  const belongsToTask = (row: LearningEventRecord): boolean => row.context !== "FREE" && row.childId === childId
+    && !!row.occurredAt && shanghaiLearningDay(row.occurredAt) === learningDay;
+  const taskOutbox = outbox.filter(belongsToTask);
+  const liveEvents = [
+    ...taskOutbox.filter((row) => row.status === "PENDING"),
+    ...journal.filter((row) => row.result !== "REJECTED" && belongsToTask(row) && inAckEpoch(ackDetails(row), streamEpoch)),
+  ];
+  const attempts = new Map<string, Set<number>>();
+  const attemptGroupKey = (payload: QuestionAnswerPayload): string =>
+    JSON.stringify([payload.taskId, payload.questionId, payload.attemptGroupId]);
+  for (const { payload } of liveEvents) {
+    if (!payload) continue;
+    const key = attemptGroupKey(payload);
+    const numbers = attempts.get(key) ?? new Set<number>();
+    numbers.add(payload.attemptNo);
+    attempts.set(key, numbers);
+  }
+  const completed = new Map<string, TaskActivityItem>();
+  function addItem(stepId: TaskActivityItem["stepId"], targetId: string | null, skipped: boolean): void {
+    const key = progressKeyOf(stepId, targetId);
+    if (skipped && completed.has(key)) return;
+    completed.set(key, { stepId, targetId, ...(skipped ? { eventType: "STEP_SKIPPED" } : {}) });
+  }
+  const queued = new Map(outbox.map((row) => [row.eventId, row]));
+  for (const row of progress) {
+    if (!row.progressKey.startsWith(prefix)) continue;
+    const ack = acknowledgements.get(row.eventId);
+    const event = queued.get(row.eventId);
+    if (ack && (ack.result === "REJECTED" || !inAckEpoch(ackDetails(ack), streamEpoch))) continue;
+    if (event && event.status !== "PENDING") continue;
+    const payload = (ack ?? event)?.payload;
+    if (payload) {
+      const numbers = attempts.get(attemptGroupKey(payload));
+      let firstMissing = 1;
+      while (numbers?.has(firstMissing)) firstMissing += 1;
+      if (payload.attemptNo >= firstMissing) continue;
+    }
+    addItem(row.stepId, row.targetId, row.eventType === "STEP_SKIPPED");
+  }
+  // 进度索引只指向一个事件。独立的已确认动作可继续支撑同一项目。
+  for (const row of liveEvents) {
+    if (!row.payload && isLearningStepId(row.stepId)) addItem(row.stepId, row.targetId, row.eventType === "STEP_SKIPPED");
+  }
+  const items = [...completed.values()];
   const changes = scopedChanges(rows, childId, streamEpoch);
-  const { confirmedStars, estimatedStars } = mergeStars(childId, streamEpoch, changes, outbox, estimates, acknowledgements);
+  const { confirmedStars, estimatedStars } = mergeStars(childId, streamEpoch, changes, outbox, estimates, journal);
   let stickerGranted = false;
 
   for (const { resource, value } of changes) {
